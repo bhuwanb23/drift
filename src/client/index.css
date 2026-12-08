@@ -1,0 +1,47 @@
+@import 'tailwindcss';
+
+/* ── DRIFT design tokens (Phase 1.8) ───────────────────────────
+   5 tile colors — colorblind-friendly palette. Shape indicators
+   (circle/diamond/triangle/square/star) layer on top in Phase 6. */
+:root {
+  --tile-red: #e74c3c;
+  --tile-blue: #3498db;
+  --tile-green: #2ecc71;
+  --tile-yellow: #f1c40f;
+  --tile-purple: #9b59b6;
+
+  /* Light theme (default) */
+  --drift-bg: #ffffff;
+  --drift-bg-elevated: #f6f7f8;
+  --drift-text: #1a1a1b;
+  --drift-text-muted: #576f76;
+  --drift-accent: #d93900;
+  --drift-border: #e0e0e0;
+  --drift-fog: rgba(120, 120, 130, 0.75);
+}
+
+.dark {
+  /* Reddit dark theme */
+  --drift-bg: #030303;
+  --drift-bg-elevated: #1a1a1b;
+  --drift-text: #d7dadc;
+  --drift-text-muted: #818384;
+  --drift-accent: #ff4500;
+  --drift-border: #343536;
+  --drift-fog: rgba(90, 90, 100, 0.8);
+}
+
+/* Expose tokens to Tailwind utilities: bg-tile-red, text-drift-text … */
+@theme inline {
+  --color-tile-red: var(--tile-red);
+  --color-tile-blue: var(--tile-blue);
+  --color-tile-green: var(--tile-green);
+  --color-tile-yellow: var(--tile-yellow);
+  --color-tile-purple: var(--tile-purple);
+  --color-drift-bg: var(--drift-bg);
+  --color-drift-elevated: var(--drift-bg-elevated);
+  --color-drift-text: var(--drift-text);
+  --color-drift-muted: var(--drift-text-muted);
+  --color-drift-accent: var(--drift-accent);
+  --color-drift-border: var(--drift-border);
+}
