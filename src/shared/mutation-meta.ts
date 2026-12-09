@@ -89,3 +89,10 @@ export const MUTATION_META: Record<MutationId, MutationMeta> = {
     flavourText: 'It looks like a friend. It lies like a stranger.',
   },
 };
+
+/**
+ * Every mutation id — derived from MUTATION_META's keys so it can never
+ * drift from the MutationId union. Used by the server for vote-option
+ * pools (Day 1 = all 8 candidates) and candidate filtering.
+ */
+export const ALL_MUTATION_IDS: MutationId[] = Object.keys(MUTATION_META) as MutationId[];

@@ -1,42 +1,46 @@
+/**
+ * DRIFT — moderator menu handlers (§4.12)
+ * ----------------------------------------
+ * Mounted at /internal/menu. devvit.json points the subreddit mod-menu
+ * item at POST /internal/menu/create-post (moderator-only).
+ *
+ * Dedup: one post per day via postIdKey(day) — a second click returns 409.
+ * Success carries navigateTo so Devvit opens the freshly created post.
+ */
+import { context, redis, reddit } from '@devvit/web/server';
 import { Hono } from 'hono';
-import type { UiResponse } from '@devvit/web/shared';
-import { context } from '@devvit/web/server';
-import { createPost } from '../core/post';
+import { DAY_KEY_TTL_SECONDS } from '@shared/constants';
+import { getCurrentDay, getDayConfig } from '../services/gameService';
+import { jsonError } from '../utils/errors';
+import { postIdKey } from '../utils/redis-keys';
 
 export const menu = new Hono();
 
-menu.post('/post-create', async (c) => {
+menu.post('/create-post', async (c) => {
   try {
-    const post = await createPost();
+    const dayNumber = await getCurrentDay(redis);
+    const dayConfig = await getDayConfig(redis, dayNumber);
+    if (!dayConfig) return jsonError(c, 503, 'Game not initialized');
 
-    return c.json<UiResponse>(
-      {
-        navigateTo: `https://reddit.com/r/${context.subredditName}/comments/${post.id}`,
-      },
-      200
-    );
+    const existingPostId = await redis.get(postIdKey(dayNumber));
+    if (existingPostId !== undefined) {
+      return jsonError(c, 409, 'Post already created for today');
+    }
+
+    const post = await reddit.submitCustomPost({
+      title: `🎮 DRIFT — Day ${dayNumber} | Today's Puzzle is Live`,
+      subredditName: context.subredditName,
+    });
+
+    const postUrl = `https://www.reddit.com/r/${context.subredditName}/comments/${post.id}`;
+    const key = postIdKey(dayNumber);
+    await redis.set(key, post.id);
+    await redis.expire(key, DAY_KEY_TTL_SECONDS);
+
+    console.log(`[menu] create-post: Day ${dayNumber} → ${post.id}`);
+    return c.json({ success: true, postId: post.id, postUrl, navigateTo: postUrl }, 200);
   } catch (error) {
-    console.error(`Error creating post: ${error}`);
-    return c.json<UiResponse>(
-      {
-        showToast: 'Failed to create post',
-      },
-      400
-    );
+    console.error('[menu] create-post failed:', error);
+    return jsonError(c, 500, 'Failed to create post');
   }
-});
-
-menu.post('/example-form', async (c) => {
-  return c.json<UiResponse>(
-    {
-      showForm: {
-        name: 'exampleForm',
-        form: {
-          title: 'Example form',
-          fields: [{ name: 'message', label: 'Message', type: 'string' }],
-        },
-      },
-    },
-    200
-  );
 });

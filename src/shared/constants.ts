@@ -33,6 +33,12 @@ export const POINTS_MATCH_5 = 500;
 export const COMBO_MULTIPLIER = 1.5;
 /** Bonus points per unused move at game end. */
 export const MOVES_BONUS = 20;
+/**
+ * Server-side plausibility ceiling for a submitted score (§4.5 step 4).
+ * 15 moves × several matches × 500 × 1.5 stays well under this; anything
+ * above means a client bug or a cheat attempt.
+ */
+export const MAX_PLAUSIBLE_SCORE = 50_000;
 
 // ── Mutation-specific ──────────────────────────────────────────────
 /** Tiles hidden by Fog of War. */

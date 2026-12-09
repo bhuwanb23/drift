@@ -64,9 +64,11 @@ export interface TileState {
  * Complete board state. Invariant: `tiles.length === size` and every
  * `tiles[i].length === size` — generator enforces it, mutations preserve it.
  * Engine treats the board as immutable: every operation returns a NEW Board.
+ * Cells are `TileState | null`; `null` = empty (post-clear, mid-cascade).
+ * (Phase 3 §3.5 made nullability explicit — empty cells break match runs.)
  */
 export interface Board {
-  tiles: TileState[][];
+  tiles: (TileState | null)[][];
   size: number;
 }
 
