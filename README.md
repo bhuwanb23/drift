@@ -1,6 +1,6 @@
 # DRIFT — Reddit's Game of the Day Hackathon
 
-**Project workspace — documentation phase.** No code yet: this folder holds the organized brief, research, concept, and submission playbooks for building **DRIFT** on Reddit's Devvit platform.
+**Docs + running code.** This folder holds the organized brief, research, playbooks, *and* the Devvit app source for **DRIFT** (app slug **`drift-v2`**) on Reddit's Developer Platform.
 
 ---
 
@@ -41,23 +41,28 @@
 | [docs/14-plan-phases-09-13.md](docs/14-plan-phases-09-13.md) | Master plan detail — Phases 9–13: voting, daily automation, DNA/onboarding, polish + mutations 4–8, testing & submission |
 | [docs/15-phase-01-runbook.md](docs/15-phase-01-runbook.md) | **Phase 1 runbook (EXECUTING):** local ✅ / remote 🔐 login pending |
 | [docs/16-phase-02-runbook.md](docs/16-phase-02-runbook.md) | **Phase 2 runbook (✅ complete):** shared types, constants, mutation meta, redis keys, `@shared` aliases — decisions & deviations logged |
+| [docs/17-phase-03-runbook.md](docs/17-phase-03-runbook.md) | **Phase 3 runbook (✅ complete):** pure game engine (SeededRandom, BoardGenerator, GameEngine, GameState) — 102/102 verification checks, decisions & flagged deviations |
+| [docs/18-phase-04-runbook.md](docs/18-phase-04-runbook.md) | **Phase 4 runbook (✅ complete):** server layer (Hono app, 4 services, 5 API routes, trigger/menu/scheduler groups) — 181/181 harness checks + live Day-1 trigger proof, decisions & D1–D6 deviations |
 
 ---
 
 ## 🧭 Current phase & rules of engagement
 
-- **Phase: CODING — Phase 2 ✅ done; Phase 1 remote tail 🔐 (login process held open).** Phases arrive one by one from the user; each gets a runbook doc (15+) and execution in the workspace.
-- **Phase 1 status:** all local steps ✅ (Node 24, CLI 0.15.7, template scaffold, folders, devvit.json, install/typecheck/build/lint green) — remote steps 🔐 waiting on `devvit login --copy-paste` (process held open) + test subreddit. See [docs/15-phase-01-runbook.md](docs/15-phase-01-runbook.md).
-- **Phase 2 status:** ✅ complete — `src/shared/{types,mutation-meta,constants}.ts` + `server/utils/redis-keys.ts` + `@shared/*` aliases; tsc/lint/build green, zero `any`. See [docs/16-phase-02-runbook.md](docs/16-phase-02-runbook.md).
-- **Workspace budget fixed:** 180.8 MB/2,871 files → **122.6 MB/62 files** (Node headers removed; toolchain intact at `toolchain/node24`).
-- **Toolchain note:** Node 24 lives at `/home/user/toolchain/node24` — prefix commands with `export PATH=/home/user/toolchain/node24/bin:$PATH`.
+- **Phase: CODING — Phase 1 ✅, Phase 2 ✅, Phase 3 ✅ (engine, 102/102), Phase 4 ✅ (server layer, 181/181 harness + live trigger).** Awaiting Phase 5 deep-dive from user (Client Shell — React App + Devvit Bridge). Each phase gets a runbook doc (15+) and execution in the workspace.
+- **Auth & app (2026-12-08):** logged in as **u/SuspiciousYak2676**; app slug **`drift-v2`** (platform code redeemed via `devvit init --force`); `devvit list apps` shows drift-v1 + drift-v2. Token at `~/.devvit/token`. See [docs/15-phase-01-runbook.md](docs/15-phase-01-runbook.md).
+- **Runtime:** toolchain **removed** (user request) — using **system Node v20.20.2** + npm 10.8.2; CLI via **`npx devvit …`**. tsc/lint/build green on node 20.
+- **Workspace budget:** 180.8 MB/2,871 files → **0.6 MB/62 files** (limit 128 MB / 10,000) ✅
+- **Phase 2 status:** ✅ — `src/shared/{types,mutation-meta,constants}.ts` + `server/utils/redis-keys.ts` + `@shared/*` aliases; zero `any`. See [docs/16-phase-02-runbook.md](docs/16-phase-02-runbook.md).
+- **Phase 3 status:** ✅ — `src/client/engine/{SeededRandom,BoardGenerator,GameEngine}.ts` + `__tests__/engine-verify.ts` (102/102); determinism/immutability/zero-side-effects proven; `Board.tiles` now nullable. See [docs/17-phase-03-runbook.md](docs/17-phase-03-runbook.md) (2 deviations flagged: per-move movesBonus, onMatch initial-round-only).
+- **Phase 4 status:** ✅ — `src/server/` rebuilt: `index.ts` (log + error boundary + mounts), `routes/{api,triggers,menu,scheduler}.ts`, `services/{game,score,vote,streak}Service.ts`, `utils/{errors,seeded-random}.ts` + `postIdKey`; forms.ts/core/post.ts deleted; `devvit.json` menu → `/internal/menu/create-post`. Verification: tsc/lint/build 0, route harness **181/181**, **live** `[trigger] on-app-install: Day 1 config written` via `devvit logs` (fresh install v0.0.2). See [docs/18-phase-04-runbook.md](docs/18-phase-04-runbook.md) (D1–D6 deviations flagged: context-import pattern, share-Top% formula, 400-on-malformed-JSON, unused breakdown param, menu navigateTo, partial tallies typing).
 - **Pipeline:** phase docs → execute → verify → next phase → playtest → submit.
-- Runbook deviations from earlier docs are logged in docs 15/16 — reconcile docs 09/12 in a later pass.
+- Runbook deviations logged in docs 15/16/17/18 — reconcile docs 09/12 in a later pass.
 
 ## 📥 Inputs still needed (from you)
 
-- [ ] App/project name confirmation (**DRIFT** / `drift-game` final?) and Devpost team members
-- [ ] Target test subreddit (public, **<200 members**) for the demo post
-- [ ] Review/confirm **Blueprint v1 + Master plan** (docs 07–14) — or send the changes you already know are coming (see consistency flags in 11 §5: MAX_MOVES 12 vs 15, MVP mutation set, seed strategy)
-- [ ] Any additional raw data you mentioned (extra research, links, assets, branding prefs)
-- [ ] Green light to begin coding (**"Phase 1 — GO"** when ready)
+- [x] App name → **`drift-v2`** (platform-registered) · [ ] Devpost team members
+- [ ] **Test subreddit** (public, **<200 members**, you're mod — e.g. `r/DriftGameDev`) → I set `dev.subreddit` + run playtest to close Phase 1's live checks
+- [x] **Phase 3 deep-dive** (Core Game Engine) → ✅ executed, runbook 17
+- [x] **Phase 4 deep-dive** (Server Layer) → ✅ executed, runbook 18 (D1–D6 await user review)
+- [ ] Any remaining raw data / branding prefs
+- [ ] Review consistency flags in doc 11 §5 (MAX_MOVES 12 vs 15, MVP mutation set, seed strategy)

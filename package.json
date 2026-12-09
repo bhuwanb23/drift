@@ -1,7 +1,7 @@
 {
   "private": true,
-  "name": "drift-game",
-  "version": "0.0.1",
+  "name": "drift-v2",
+  "version": "0.0.0",
   "license": "BSD-3-Clause",
   "type": "module",
   "scripts": {
@@ -22,6 +22,7 @@
     "@devvit/start": "0.15.7",
     "@devvit/web": "0.15.7",
     "@hono/node-server": "2.1.11",
+    "@resvg/resvg-js": "^2.6.2",
     "devvit": "0.15.7",
     "hono": "5.0.0",
     "react": "19.3.1",

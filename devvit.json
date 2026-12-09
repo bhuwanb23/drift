@@ -1,6 +1,6 @@
 {
   "$schema": "https://developers.reddit.com/schema/config-file.v1.json",
-  "name": "drift-game",
+  "name": "drift-v2",
   "post": {
     "dir": "dist/client",
     "entrypoints": {
@@ -24,11 +24,11 @@
   "menu": {
     "items": [
       {
-        "label": "Post today's DRIFT",
-        "description": "Create today's DRIFT puzzle post",
+        "label": "Create DRIFT Daily Post",
+        "description": "Creates today's DRIFT puzzle post in this subreddit",
         "location": "subreddit",
         "forUserType": "moderator",
-        "endpoint": "/internal/menu/post-create"
+        "endpoint": "/internal/menu/create-post"
       }
     ]
   },
@@ -46,5 +46,8 @@
   "scripts": {
     "dev": "vite build --watch",
     "build": "vite build"
+  },
+  "dev": {
+    "subreddit": "drift_v2_dev2"
   }
 }
