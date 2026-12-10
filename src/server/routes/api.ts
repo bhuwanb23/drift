@@ -5,15 +5,16 @@
  * `{ error, code, field? }` shape (§4.13), never leaks raw errors.
  * Redis comes from the module import and is passed INTO services (Rules 1–2).
  */
-import { redis } from '@devvit/web/server';
+import { redis, reddit } from '@devvit/web/server';
 import { Hono } from 'hono';
 import {
+  DAY_KEY_TTL_SECONDS,
   LEADERBOARD_SIZE,
   MAX_MOVES,
   MAX_PLAUSIBLE_SCORE,
   SHARE_MAX_LENGTH,
 } from '@shared/constants';
-import { MUTATION_META } from '@shared/mutation-meta';
+import { ALL_MUTATION_IDS, MUTATION_META } from '@shared/mutation-meta';
 import type {
   DNANode,
   DNAResponse,
@@ -24,11 +25,14 @@ import type {
   LeaderboardResponse,
   MutationId,
   PlayerState,
+  SplashMutation,
+  SplashResponse,
   SubmitScoreRequest,
   SubmitScoreResponse,
   VoteOption,
   VoteRequest,
   VoteResponse,
+  VoteTalliesResponse,
 } from '@shared/types';
 import { getCurrentDay, getDayConfig } from '../services/gameService';
 import {
@@ -37,12 +41,20 @@ import {
   submitScore,
   getTotalPlayers,
 } from '../services/scoreService';
-import { updateStreak } from '../services/streakService';
-import { castVote, hasVoted, readVoteOptions } from '../services/voteService';
+import { effectiveStreak, updateStreak } from '../services/streakService';
+import {
+  castVote,
+  getVoteChoice,
+  getVoteTallies,
+  hasVoted,
+} from '../services/voteService';
 import { jsonError } from '../utils/errors';
 import {
+  activeMutationsKey,
   dayPlayedKey,
+  dayResultKey,
   dayScoresKey,
+  dayVoteOptsKey,
   dayVotedKey,
   dnaKey,
   playerKey,
@@ -65,6 +77,11 @@ function parseOr0(value: string | undefined): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+/** In-memory MutationId validity (Phase 9 Guard 3a — before any Redis). */
+function isKnownMutationId(value: unknown): value is MutationId {
+  return typeof value === 'string' && (ALL_MUTATION_IDS as readonly string[]).includes(value);
+}
+
 /** Typed player hash → PlayerState with derived flags still false. */
 function parsePlayer(username: string, fields: Record<string, string>): PlayerState {
   return {
@@ -74,6 +91,7 @@ function parsePlayer(username: string, fields: Record<string, string>): PlayerSt
     totalGames: parseOr0(fields.totalGames),
     bestScore: parseOr0(fields.bestScore),
     bestRank: parseOr0(fields.bestRank),
+    highestStreak: parseOr0(fields.highestStreak),
     hasPlayedToday: false,
     hasVotedToday: false,
   };
@@ -137,10 +155,12 @@ function buildVoteOptions(
 
 api.post('/init', async (c) => {
   try {
+    // Phase 5 amendment #3: identity is server-derived, never trusted
+    // from the body (the client may still send username for logging).
+    const username = await reddit.getCurrentUsername();
+    if (!username) return jsonError(c, 401, 'Not authenticated');
     const body = await readBody<InitRequest>(c);
     if (!body) return jsonError(c, 400, 'Invalid JSON body');
-    const username = body.username?.trim();
-    if (!username) return jsonError(c, 401, 'Not authenticated');
 
     const currentDay = await getCurrentDay(redis);
     const dayConfig = await getDayConfig(redis, currentDay);
@@ -157,6 +177,35 @@ api.post('/init', async (c) => {
       (await redis.hGet(dayPlayedKey(currentDay), username)) !== undefined;
     playerState.hasVotedToday =
       (await redis.hGet(dayVotedKey(currentDay), username)) !== undefined;
+    // Phase 8 §8.4: show what the streak WOULD be — a lapsed player sees 0
+    // even though the stored value survives until their next submit.
+    // READ-ONLY: never write the stored streak from init.
+    playerState.streak = effectiveStreak(
+      playerState.streak,
+      playerState.lastPlayedDay,
+      currentDay
+    );
+
+    // Phase 5 amendment #2: stored result for the read-only results screen.
+    let todayResult: GameResult | null | undefined;
+    if (playerState.hasPlayedToday) {
+      todayResult = null;
+      const stored = await redis.get(dayResultKey(currentDay, username));
+      if (stored !== undefined) {
+        try {
+          const parsed: unknown = JSON.parse(stored);
+          if (
+            parsed !== null &&
+            typeof parsed === 'object' &&
+            typeof (parsed as GameResult).score === 'number'
+          ) {
+            todayResult = parsed as GameResult;
+          }
+        } catch (error) {
+          console.error('[POST /api/init] todayResult JSON unreadable:', error);
+        }
+      }
+    }
 
     const dnaRaw = await redis.get(dnaKey());
     let dna: DNANode[] = [];
@@ -169,6 +218,15 @@ api.post('/init', async (c) => {
       }
     }
 
+    // Phase 9 §9.5: returning voters learn WHICH option they chose and
+    // see the tally snapshot. Never for non-voters (anchoring bias).
+    let userVotedFor: MutationId | null | undefined;
+    let voteTallies: Record<string, number> | null | undefined;
+    if (playerState.hasVotedToday) {
+      userVotedFor = await getVoteChoice(redis, currentDay, username);
+      voteTallies = await getVoteTallies(redis, currentDay);
+    }
+
     const top = await redis.zRange(dayScoresKey(currentDay), 0, 0, {
       by: 'rank',
       reverse: true,
@@ -179,6 +237,9 @@ api.post('/init', async (c) => {
       playerState,
       topScore: top[0]?.score ?? 0,
       dna,
+      ...(todayResult !== undefined ? { todayResult } : {}),
+      ...(userVotedFor !== undefined ? { userVotedFor } : {}),
+      ...(voteTallies !== undefined ? { voteTallies } : {}),
     };
     return c.json<InitResponse>(response);
   } catch (error) {
@@ -191,13 +252,22 @@ api.post('/init', async (c) => {
 
 api.post('/submit-score', async (c) => {
   try {
+    // Phase 5 amendment #3: identity from server context, not body.
+    const username = await reddit.getCurrentUsername();
+    if (!username) return jsonError(c, 401, 'Not authenticated');
     const body = await readBody<SubmitScoreRequest>(c);
     if (!body) return jsonError(c, 400, 'Invalid JSON body');
-    const username = body.username?.trim();
-    if (!username) return jsonError(c, 401, 'Not authenticated');
 
     const currentDay = await getCurrentDay(redis);
-    if (body.dayNumber !== currentDay) {
+    // Phase 10 midnight-race fix: a game started on Day N may finish just
+    // after the rollover — Day N submissions stay valid for one day and
+    // land in Day N's keys, never Day N+1's.
+    if (
+      !Number.isInteger(body.dayNumber) ||
+      body.dayNumber < 1 ||
+      body.dayNumber < currentDay - 1 ||
+      body.dayNumber > currentDay
+    ) {
       return jsonError(
         c,
         409,
@@ -205,9 +275,10 @@ api.post('/submit-score', async (c) => {
         'dayNumber'
       );
     }
+    const gameDay = body.dayNumber;
 
     // THE double-play guard (§4.5 step 3): hash membership is our atomic lock.
-    const alreadyPlayed = await redis.hGet(dayPlayedKey(currentDay), username);
+    const alreadyPlayed = await redis.hGet(dayPlayedKey(gameDay), username);
     if (alreadyPlayed !== undefined) return jsonError(c, 409, 'Already played today');
 
     const { score, movesUsed, scoreBreakdown } = body;
@@ -223,13 +294,13 @@ api.post('/submit-score', async (c) => {
 
     const { rank, totalPlayers } = await submitScore(
       redis,
-      currentDay,
+      gameDay,
       username,
       score,
       scoreBreakdown
     );
 
-    const { newStreak } = await updateStreak(redis, username, currentDay);
+    const { newStreak } = await updateStreak(redis, username, gameDay);
 
     // Profile stats (§4.5 step 6).
     const playerKeyname = playerKey(username);
@@ -246,7 +317,7 @@ api.post('/submit-score', async (c) => {
     const updatedPlayerState = parsePlayer(username, updatedFields);
     updatedPlayerState.hasPlayedToday = true;
     updatedPlayerState.hasVotedToday =
-      (await redis.hGet(dayVotedKey(currentDay), username)) !== undefined;
+      (await redis.hGet(dayVotedKey(gameDay), username)) !== undefined;
 
     const percentile =
       totalPlayers > 0 ? Math.round(((totalPlayers - rank) / totalPlayers) * 100) : 0;
@@ -268,13 +339,19 @@ api.post('/submit-score', async (c) => {
     };
 
     const shareText = buildShareText(
-      currentDay,
+      gameDay,
       score,
       topPercent,
       newStreak,
       movesUsed,
       body.matchesMade
     );
+
+    // Phase 5 amendment #2: persist the full result so returning players
+    // see real numbers on the read-only results screen.
+    const resultKey = dayResultKey(gameDay, username);
+    await redis.set(resultKey, JSON.stringify(result));
+    await redis.expire(resultKey, DAY_KEY_TTL_SECONDS);
 
     const response: SubmitScoreResponse = { result, updatedPlayerState, shareText };
     return c.json<SubmitScoreResponse>(response);
@@ -288,30 +365,78 @@ api.post('/submit-score', async (c) => {
 
 api.post('/vote', async (c) => {
   try {
+    // Phase 5 amendment #3: identity from server context, not body.
+    const username = await reddit.getCurrentUsername();
+    if (!username) return jsonError(c, 401, 'Not authenticated');
     const body = await readBody<VoteRequest>(c);
     if (!body) return jsonError(c, 400, 'Invalid JSON body');
-    const username = body.username?.trim();
-    if (!username) return jsonError(c, 401, 'Not authenticated');
 
+    // ── Guard rails (§9.6) — executed in the specified order ──────────
     const currentDay = await getCurrentDay(redis);
-    if (body.dayNumber !== currentDay) {
-      return jsonError(c, 409, 'Wrong day number', 'dayNumber');
+
+    // Guard 4 — day sanity: stale tab (past) = 410 Gone; future = 400.
+    if (body.dayNumber < currentDay) {
+      return jsonError(c, 410, `Voting for Day ${body.dayNumber} has closed`);
+    }
+    if (body.dayNumber > currentDay) {
+      return jsonError(c, 400, 'Invalid day number', 'dayNumber');
     }
 
-    // Must-have-played (§4.7 step 3) — voters must have faced the puzzle.
-    const played = await redis.hGet(dayPlayedKey(currentDay), username);
-    if (played === undefined) {
-      return jsonError(c, 403, "You must play today's puzzle before voting");
+    // Guard 3a — MutationId type validity (in-memory, before Redis).
+    if (!isKnownMutationId(body.mutationId)) {
+      return jsonError(c, 400, 'Invalid vote option', 'mutationId');
     }
 
-    if (await hasVoted(redis, currentDay, username)) {
-      return jsonError(c, 409, 'Already voted today');
+    // Guard 3b — stored ballot is the authority. Missing/expired key =
+    // 410 (the resource existed and is permanently gone).
+    const rawBallot = await redis.get(dayVoteOptsKey(currentDay));
+    if (rawBallot === undefined) {
+      return jsonError(c, 410, 'Voting options not available');
     }
-
-    const ballot = await readVoteOptions(redis, currentDay);
+    let ballot: MutationId[];
+    try {
+      const parsed: unknown = JSON.parse(rawBallot);
+      if (!Array.isArray(parsed)) throw new Error('not an array');
+      ballot = parsed as MutationId[];
+    } catch {
+      return jsonError(c, 410, 'Voting options not available');
+    }
     if (!ballot.includes(body.mutationId)) {
       return jsonError(c, 400, 'Invalid vote option', 'mutationId');
     }
+
+    // Guard 5 — extinction validity: the ballot must reference live
+    // mutations (desync guard for the midnight removal step).
+    const dayConfigNow = await getDayConfig(redis, currentDay);
+    if (dayConfigNow?.isExtinction === true) {
+      const rawActive = await redis.get(activeMutationsKey());
+      let active: MutationId[] = [];
+      try {
+        const parsed: unknown = rawActive === undefined ? [] : JSON.parse(rawActive);
+        if (Array.isArray(parsed)) active = parsed as MutationId[];
+      } catch {
+        active = [];
+      }
+      if (!active.includes(body.mutationId)) {
+        return jsonError(c, 400, 'Invalid vote option', 'mutationId');
+      }
+    }
+
+    // Guard 1 — must have played (403 = authenticated but not permitted).
+    const played = await redis.hGet(dayPlayedKey(currentDay), username);
+    if (played === undefined) {
+      return jsonError(c, 403, "You must complete today's puzzle before voting");
+    }
+
+    // Guard 2 — atomic double-vote: hSetNX returns 1 only for the first
+    // writer (same0/1 semantics as SADD — spec's atomic mark, adapted to
+    // this platform's HASH-based membership). A racing second request
+    // gets 0 here and can never reach hIncrBy.
+    const marked = await redis.hSetNX(dayVotedKey(currentDay), username, '1');
+    if (marked === 0) {
+      return jsonError(c, 409, 'Already voted today');
+    }
+    await redis.expire(dayVotedKey(currentDay), DAY_KEY_TTL_SECONDS);
 
     const tallies = await castVote(redis, currentDay, username, body.mutationId);
     const updatedOptions = buildVoteOptions(ballot, tallies, body.mutationId);
@@ -324,6 +449,44 @@ api.post('/vote', async (c) => {
     return c.json<VoteResponse>(response);
   } catch (error) {
     console.error('[POST /api/vote]', error);
+    return jsonError(c, 500, 'Internal server error');
+  }
+});
+
+// ── GET /api/vote-tallies (Phase 9 §9.2 refresh) ──────────────────────
+
+/**
+ * Lightweight tally snapshot for the "Refresh tallies" link. GATED on
+ * having voted: counts must never be visible before a vote lands
+ * (anchoring bias — §9.2 VoteBar "Real-Time vs. Snapshot").
+ */
+api.get('/vote-tallies', async (c) => {
+  try {
+    const username = await reddit.getCurrentUsername();
+    if (!username) return jsonError(c, 401, 'Not authenticated');
+
+    const dayParam = c.req.query('day');
+    let dayNumber: number;
+    if (dayParam !== undefined && dayParam !== '') {
+      const parsed = parseInt(dayParam, 10);
+      if (!Number.isFinite(parsed) || parsed < 1) {
+        return jsonError(c, 400, 'Invalid day parameter', 'day');
+      }
+      dayNumber = parsed;
+    } else {
+      dayNumber = await getCurrentDay(redis);
+    }
+
+    if (!(await hasVoted(redis, dayNumber, username))) {
+      return jsonError(c, 403, 'You must vote before viewing tallies');
+    }
+
+    const tallies = await getVoteTallies(redis, dayNumber);
+    const totalVotes = Object.values(tallies).reduce((sum, n) => sum + n, 0);
+    const response: VoteTalliesResponse = { dayNumber, tallies, totalVotes };
+    return c.json<VoteTalliesResponse>(response);
+  } catch (error) {
+    console.error('[GET /api/vote-tallies]', error);
     return jsonError(c, 500, 'Internal server error');
   }
 });
@@ -401,10 +564,51 @@ api.get('/dna', async (c) => {
     }
     // Changes at most once/day (midnight rollover) — safe to cache briefly.
     c.header('Cache-Control', 'max-age=3600');
-    const response: DNAResponse = { dna };
+    const response: DNAResponse = { dna, currentDay: await getCurrentDay(redis) };
     return c.json<DNAResponse>(response);
   } catch (error) {
     console.error('[GET /api/dna]', error);
+    return jsonError(c, 500, 'Internal server error');
+  }
+});
+
+// ── GET /api/splash (Phase 5 amendment #1) ────────────────────────────
+
+/**
+ * Slim payload for the inline preview: day number, active mutation
+ * badges, optional streak. Best-effort by design — even an uninitialized
+ * server answers 200 with day + empty mutations so the splash's play
+ * button is never gated on this call (client falls back at 800ms anyway).
+ * Streak comes from `?username=` (display-only; no mutation possible).
+ */
+api.get('/splash', async (c) => {
+  try {
+    const currentDay = await getCurrentDay(redis);
+    const dayConfig = await getDayConfig(redis, currentDay);
+
+    let streak: number | undefined;
+    const username = c.req.query('username')?.trim();
+    if (username) {
+      const raw = await redis.hGet(playerKey(username), 'streak');
+      const parsed = parseInt(raw ?? '', 10);
+      if (Number.isFinite(parsed) && parsed > 0) streak = parsed;
+    }
+
+    const activeMutations: SplashMutation[] = (dayConfig?.activeMutations ?? []).map((id) => ({
+      id,
+      emoji: MUTATION_META[id].emoji,
+      name: MUTATION_META[id].name,
+    }));
+
+    const response: SplashResponse = {
+      dayNumber: currentDay,
+      isExtinction: dayConfig?.isExtinction ?? false,
+      activeMutations,
+      ...(streak !== undefined ? { streak } : {}),
+    };
+    return c.json<SplashResponse>(response);
+  } catch (error) {
+    console.error('[GET /api/splash]', error);
     return jsonError(c, 500, 'Internal server error');
   }
 });

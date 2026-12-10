@@ -108,14 +108,42 @@ export type MutationDifficulty = 1 | 2 | 3;
 
 // ── Overlay (required by Mutation.renderOverlay) ───────────────────
 /**
- * Client-only visual overlay description rendered above the grid.
- * Minimal shape for now — expand per-mutation in Phase 7 (it cannot be
- * left undefined or Phase 7 gets an unresolved type).
+ * Client-only visual overlay description rendered above the grid
+ * (Phase 7 §7.1 — finalized shape).
  */
 export type OverlayDefinition = {
-  type: string;
-  data: unknown;
+  mutationId: MutationId;
+  type: 'per-tile' | 'full-grid' | 'edge';
+  /** Which tiles this overlay affects (per-tile overlays). */
+  tiles?: Position[];
+  /** Mutation-specific payload (countdown, peeking positions, …). */
+  data: Record<string, unknown>;
 };
+
+/**
+ * Gravity's per-tile fall instructions (Phase 7 §7.7), keyed by tile id.
+ * The UI turns these into CSS custom properties (duration/distance/stagger).
+ */
+export type FallData = Record<
+  string,
+  { fromRow: number; toRow: number; isNew: boolean; columnIndex: number }
+>;
+
+/** Minimal prng surface the engine passes into mutation hooks — keeps
+ *  shared/types free of client-engine imports (structural typing). */
+export interface RngLike {
+  nextInt(min: number, max: number): number;
+  readonly callCount: number;
+}
+
+/** Return of onAfterMatch — boards may be pre-filled by Gravity. */
+export interface AfterMatchResult {
+  board: Board;
+  /** Gravity fills internally; the engine then skips base fillGaps. */
+  skipBaseFill?: boolean;
+  /** Present when the mutation computed explicit fall instructions. */
+  fallData?: FallData;
+}
 
 // ── 2.8 Mutation hook contract ─────────────────────────────────────
 /**
@@ -126,7 +154,8 @@ export type OverlayDefinition = {
 export interface Mutation {
   id: MutationId;
 
-  /** Once per board generation. Apply fog/frozen/ghost/bomb placement. */
+  /** Once per board generation. Apply fog/frozen/ghost/bomb placement.
+   *  The runner passes `seed + MUTATION_SEED_OFFSETS[id]` (§7.1). */
   onBoardGenerated?(board: Board, seed: number): Board;
 
   /** Before a swap. `allowed: false` cancels the swap (counts as a used move). */
@@ -134,25 +163,56 @@ export interface Mutation {
     board: Board,
     posA: Position,
     posB: Position
-  ): { allowed: boolean; board: Board };
+  ): { allowed: boolean; board: Board; reason?: string };
 
-  /** After a successful swap, before match detection (Vortex pull, Mirror flip). */
-  onAfterSwap?(board: Board, posA: Position, posB: Position): Board;
+  /** After a successful swap, before match detection (Vortex pull, Mirror
+   *  flip). `moveNumber` lets Mirror flip every N moves (§7.1). */
+  onAfterSwap?(
+    board: Board,
+    posA: Position,
+    posB: Position,
+    moveNumber: number
+  ): Board;
 
   /** When matches are detected, before removal (Contagion spread, bomb checks). */
   onMatch?(board: Board, matches: MatchResult[]): { board: Board; bonusScore: number };
 
-  /** After matched tiles are removed, before gravity fills gaps. */
-  onAfterMatch?(board: Board, matches: MatchResult[]): Board;
+  /** After matched tiles are removed, before gravity fills gaps.
+   *  Gravity returns a pre-filled board + fall data + skipBaseFill (§7.7).
+   *  `rng` is the SESSION prng (structural type — shared stays free of
+   *  engine imports); Gravity consumes it exactly like base fillGaps. */
+  onAfterMatch?(
+    board: Board,
+    matches: MatchResult[],
+    rng: RngLike
+  ): AfterMatchResult;
 
-  /** End of every move, after cascades. `gameOver: true` forces immediate end. */
-  onMoveEnd?(board: Board, moveNumber: number): { board: Board; gameOver?: boolean };
+  /** End of every move (player move, NOT cascade rounds), after cascades.
+   *  TimeBomb decrements/detonates here (§7.9): detonation does NOT end
+   *  the game — it creates gaps (`boardGapsCreated`) and a `scoreDelta`. */
+  onMoveEnd?(
+    board: Board,
+    moveNumber: number
+  ): {
+    board: Board;
+    gameOver?: boolean;
+    gameOverReason?: string;
+    /** Engine runs a post-move fillGaps + processCascades pass (§7.9). */
+    boardGapsCreated?: boolean;
+    /** Added to the move score (TimeBomb detonation = −BOMB_PENALTY_POINTS). */
+    scoreDelta?: number;
+    /** Positions destroyed this move — drives the explosion animation. */
+    detonated?: Position[];
+    /** Bomb countdown position that ticked (ripple animation). */
+    ticked?: Position;
+  };
 
   /** Score hook before display — penalties (bomb −100) and bonuses live here. */
   onScoreCalculation?(baseScore: number, matches: MatchResult[], board: Board): number;
 
-  /** Client-only: overlay definition for the grid, or null if none. */
-  renderOverlay?(): OverlayDefinition | null;
+  /** Client-only: overlay definition for the grid, or null if none.
+   *  Receives the current board so per-tile overlays can locate tiles (§7.1). */
+  renderOverlay?(board: Board): OverlayDefinition | null;
 }
 
 // ── 2.9 Day configuration ──────────────────────────────────────────
@@ -191,6 +251,8 @@ export interface PlayerState {
   bestScore: number;
   /** All-time best rank (1 = best; updated only when strictly lower). */
   bestRank: number;
+  /** Phase 8 §8.4: all-time longest streak (drives the broken-streak line). */
+  highestStreak: number;
   /** Derived (not stored): lastPlayedDay === currentDay. Set by server on init. */
   hasPlayedToday: boolean;
   /** Derived (not stored): membership in drift:day:{N}:voted. Set by server on init. */
@@ -284,6 +346,53 @@ export interface InitResponse {
   topScore: number;
   /** Full DNA history for the strand visualization. */
   dna: DNANode[];
+  /**
+   * Phase 5 amendment: the player's stored result for today, present only
+   * when hasPlayedToday is true (null = played but result row missing, e.g.
+   * pre-amendment data). Drives the read-only results screen.
+   */
+  todayResult?: GameResult | null;
+  /**
+   * Phase 9 §9.5: which option this player chose — present ONLY when
+   * hasVotedToday (never leaks tallies/choices before voting: anchoring
+   * bias guard).
+   */
+  userVotedFor?: MutationId | null;
+  /**
+   * Phase 9 §9.5: tally snapshot for returning voters only (null when
+   * the choices/votes rows predate this field). Absent for non-voters —
+   * counts must not be visible pre-vote.
+   */
+  voteTallies?: Record<string, number> | null;
+}
+
+/** GET /api/vote-tallies response (Phase 9 — post-vote refresh only). */
+export interface VoteTalliesResponse {
+  dayNumber: number;
+  /** Raw counts keyed by MutationId; absent options = 0 (fill client-side). */
+  tallies: Record<string, number>;
+  totalVotes: number;
+}
+
+// ── 2.15 Splash (Phase 5 amendment) ──────────────────────────────────
+/** One active mutation as shown on the inline splash. */
+export interface SplashMutation {
+  id: MutationId;
+  emoji: string;
+  name: string;
+}
+
+/**
+ * GET /api/splash response — ~200 bytes, one or two Redis reads. The
+ * inline preview must never pull the full init payload on a feed
+ * impression; on any failure the splash renders its generic fallback.
+ */
+export interface SplashResponse {
+  dayNumber: number;
+  isExtinction: boolean;
+  activeMutations: SplashMutation[];
+  /** Present only when a username query param resolves to a streak > 0. */
+  streak?: number;
 }
 
 /** POST /api/submit-score body. */
@@ -342,7 +451,9 @@ export interface LeaderboardResponse {
   totalPlayers: number;
 }
 
-/** GET /api/dna response. */
+/** GET /api/dna response (Phase 11 §11.2 adds currentDay for the strand's
+ *  "today" highlight — no extra client fetch needed). */
 export interface DNAResponse {
   dna: DNANode[];
+  currentDay: number;
 }

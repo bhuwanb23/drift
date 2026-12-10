@@ -48,6 +48,93 @@ export async function getCurrentDay(redis: RedisClient): Promise<number> {
   return Number.isFinite(day) && day >= 1 ? day : 1;
 }
 
+/** Active mutations as MutationId[] — JSON STRING at activeMutationsKey. */
+async function readActiveMutations(redis: RedisClient): Promise<MutationId[]> {
+  const raw = await redis.get(activeMutationsKey());
+  if (raw === undefined) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter(isMutationId) : [];
+  } catch (error) {
+    console.error('[gameService] activeMutations JSON unreadable — treating as []:', error);
+    return [];
+  }
+}
+
+interface HistoryEntry {
+  day?: unknown;
+  action?: unknown;
+  mutationId?: unknown;
+}
+
+/**
+ * Rule 2 cooldown (§9.1): mutations removed within the last 2 days are
+ * ineligible — the community can't immediately re-add what it just
+ * exterminated. Reads the last 14 history entries; tolerant of junk.
+ */
+async function readCooldownMutations(
+  redis: RedisClient,
+  dayNumber: number
+): Promise<Set<MutationId>> {
+  const raw = await redis.get(mutationHistoryKey());
+  const cooldown = new Set<MutationId>();
+  if (raw === undefined) return cooldown;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return cooldown;
+    const recent = (parsed as HistoryEntry[]).slice(-14);
+    for (const entry of recent) {
+      if (
+        entry &&
+        entry.action === 'removed' &&
+        isMutationId(entry.mutationId) &&
+        typeof entry.day === 'number' &&
+        dayNumber >= entry.day &&
+        dayNumber - entry.day <= 2
+      ) {
+        cooldown.add(entry.mutationId);
+      }
+    }
+  } catch (error) {
+    console.error('[gameService] mutationHistory JSON unreadable — no cooldown applied:', error);
+  }
+  return cooldown;
+}
+
+/**
+ * §9.1 ballot computation — the single source of truth for vote options.
+ *  - Extinction day (day % EXTINCTION_INTERVAL === 0, ≥1 active):
+ *    pick VOTE_OPTIONS_COUNT from the ACTIVE mutations (removal ballot).
+ *    0 active ⇒ converts to a normal add day (defensive guard).
+ *  - Normal day: pool = all − active (Rule 1, never relaxed) − recently
+ *    removed (Rule 2 cooldown); when the pool falls below
+ *    VOTE_OPTIONS_COUNT, Rule 2 relaxes first (Rule 3).
+ *  - Deterministic: SeededRandom(seed) — same day state ⇒ same options.
+ */
+export async function computeVoteOptions(
+  redis: RedisClient,
+  dayNumber: number,
+  seed: number
+): Promise<{ options: MutationId[]; isExtinction: boolean; active: MutationId[] }> {
+  const active = await readActiveMutations(redis);
+  const isExtinction = dayNumber % EXTINCTION_INTERVAL === 0 && active.length > 0;
+  const rng = new SeededRandom(seed);
+
+  if (isExtinction) {
+    return { options: rng.pickN(active, VOTE_OPTIONS_COUNT), isExtinction, active };
+  }
+
+  // Rule 1 — never offer an already-active mutation.
+  const basePool = ALL_MUTATION_IDS.filter((id) => !active.includes(id));
+  // Rule 2 — recently-removed cooldown.
+  const cooldown = await readCooldownMutations(redis, dayNumber);
+  let pool = basePool.filter((id) => !cooldown.has(id));
+  // Rule 3 — relax cooldown first; Rule 1 is never relaxed.
+  if (pool.length < VOTE_OPTIONS_COUNT) pool = basePool;
+
+  return { options: rng.pickN(pool, VOTE_OPTIONS_COUNT), isExtinction, active };
+}
+
 /**
  * Read day N's config HASH → typed DayConfig.
  * Returns null when absent OR malformed (logged) — never throws on bad data.
@@ -134,20 +221,31 @@ export async function setDayConfig(
 export async function initializeDay1(redis: RedisClient): Promise<void> {
   const dayNumber = 1;
   const seed = seedForDay(dayNumber);
+  // ⚠️ TEMPORARY (Phase 7 §7.12 testing): force all three shipped
+  // mutations live so the playtest can exercise fog + gravity + bomb
+  // interactions before voting exists. REMOVE before final submission
+  // (restore [] — voting will supply the real list).
+  const activeMutations: MutationId[] = ['fog', 'gravity', 'timebomb'];
+  // Write the permanent active list so Rule 1 (ballot excludes active),
+  // Guard 5 (extinction validity) and later days all agree with config —
+  // also repairs any stale list left by a reinstall.
+  await redis.set(activeMutationsKey(), JSON.stringify(activeMutations));
+  // Fresh history before computing the Day 1 cooldown set.
+  await redis.set(mutationHistoryKey(), '[]');
+  const { options, isExtinction } = await computeVoteOptions(redis, dayNumber, seed);
   const config: DayConfig = {
     dayNumber,
     seed,
     gridSize: GRID_SIZE,
     maxMoves: MAX_MOVES,
-    activeMutations: [],
-    isExtinction: false,
-    voteOptions: new SeededRandom(seed).pickN(ALL_MUTATION_IDS, VOTE_OPTIONS_COUNT),
+    activeMutations,
+    isExtinction,
+    voteOptions: options,
     createdAt: Date.now(),
   };
   await setDayConfig(redis, dayNumber, config);
   await redis.set(currentDayKey(), String(dayNumber));
   await redis.set(dnaKey(), '[]');
-  await redis.set(mutationHistoryKey(), '[]');
 }
 
 /**
@@ -163,22 +261,12 @@ export async function generateDayConfig(
   redis: RedisClient,
   dayNumber: number
 ): Promise<DayConfig> {
-  let active: MutationId[] = [];
-  const rawActive = await redis.get(activeMutationsKey());
-  if (rawActive !== undefined) {
-    try {
-      const parsed: unknown = JSON.parse(rawActive);
-      if (Array.isArray(parsed)) active = parsed.filter(isMutationId);
-    } catch (error) {
-      console.error('[gameService] activeMutations JSON unreadable — treating as []:', error);
-    }
-  }
-
-  const isExtinction = dayNumber % EXTINCTION_INTERVAL === 0;
   const seed = seedForDay(dayNumber);
-  const candidates = isExtinction
-    ? active
-    : ALL_MUTATION_IDS.filter((id) => !active.includes(id));
+  const { options, isExtinction, active } = await computeVoteOptions(
+    redis,
+    dayNumber,
+    seed
+  );
   const config: DayConfig = {
     dayNumber,
     seed,
@@ -186,7 +274,7 @@ export async function generateDayConfig(
     maxMoves: MAX_MOVES,
     activeMutations: active,
     isExtinction,
-    voteOptions: new SeededRandom(seed).pickN(candidates, VOTE_OPTIONS_COUNT),
+    voteOptions: options,
     createdAt: Date.now(),
   };
   await setDayConfig(redis, dayNumber, config);

@@ -11,6 +11,11 @@ import { context, redis, reddit } from '@devvit/web/server';
 import { Hono } from 'hono';
 import { DAY_KEY_TTL_SECONDS } from '@shared/constants';
 import { getCurrentDay, getDayConfig } from '../services/gameService';
+import {
+  FORCE_WINDOW_MS,
+  runDailyAdvance,
+} from '../services/dailyAdvanceService';
+import type { RedditGate } from '../services/dailyAdvanceService';
 import { jsonError } from '../utils/errors';
 import { postIdKey } from '../utils/redis-keys';
 
@@ -42,5 +47,31 @@ menu.post('/create-post', async (c) => {
   } catch (error) {
     console.error('[menu] create-post failed:', error);
     return jsonError(c, 500, 'Failed to create post');
+  }
+});
+
+/**
+ * §10.6 — ⚡ [DEV] Force Advance Day. Calls the SAME runDailyAdvance as
+ * the cron (Approach A) with the shorter 5-minute double-tap window.
+ * The menu entry is gated `forUserType: moderator` platform-side; the
+ * handler has no role API available for a second check (D-note 24).
+ * Success returns navigateTo so Devvit opens the freshly created post —
+ * the mod's visible "✓ Advanced to Day N" feedback.
+ */
+menu.post('/force-advance', async (c) => {
+  try {
+    const result = await runDailyAdvance(redis, reddit as unknown as RedditGate, {
+      windowMs: FORCE_WINDOW_MS,
+      subredditName: context.subredditName,
+      source: 'menu',
+    });
+    if (result.success && result.postId) {
+      const postUrl = `https://www.reddit.com/r/${context.subredditName}/comments/${result.postId}`;
+      return c.json({ ...result, navigateTo: postUrl }, 200);
+    }
+    return c.json(result, 200);
+  } catch (error) {
+    console.error('[menu] force-advance failed:', error);
+    return jsonError(c, 500, 'Force advance failed');
   }
 });

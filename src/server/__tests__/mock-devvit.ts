@@ -69,6 +69,11 @@ function createMockRedis() {
       strings.set(key, value);
       return previous;
     },
+    async del(key: string): Promise<number> {
+      const had = strings.delete(key) || hashes.delete(key) || zsets.delete(key);
+      expirations.delete(key);
+      return had ? 1 : 0;
+    },
     async exists(key: string): Promise<number> {
       return strings.has(key) || hashes.has(key) || zsets.has(key) ? 1 : 0;
     },
@@ -77,6 +82,13 @@ function createMockRedis() {
     },
     async hGet(key: string, field: string): Promise<string | undefined> {
       return hashes.get(key)?.get(field);
+    },
+    async hSetNX(key: string, field: string, value: string): Promise<number> {
+      const hash = hashes.get(key) ?? new Map<string, string>();
+      if (hash.has(field)) return 0;
+      hash.set(field, value);
+      hashes.set(key, hash);
+      return 1;
     },
     async hSet(key: string, fields: Record<string, string>): Promise<number> {
       const map = hashFor(key);
@@ -135,20 +147,47 @@ export const mockRedis: MockRedis = createMockRedis();
 export const redis = mockRedis as unknown as RealRedis;
 
 function createMockReddit() {
+  // Simulates the server context's current user — routes derive identity
+  // from getCurrentUsername(), tests switch it per scenario.
+  let currentUsername: string | undefined;
   return {
     submitCount: 0,
     lastTitle: '',
+    /** Every comment posted this run — Phase 10 asserts text + target id. */
+    comments: [] as { id: string; text: string }[],
+    /** One-shot failure injection for the non-critical community actions. */
+    failNextPost: false,
+    failNextComment: false,
+    setCurrentUsername(name: string | undefined): void {
+      currentUsername = name;
+    },
     async submitCustomPost(opts: { title: string; subredditName?: string }) {
+      if (this.failNextPost) {
+        this.failNextPost = false;
+        throw new Error('mock: submitCustomPost failed');
+      }
       this.submitCount += 1;
       this.lastTitle = opts.title;
       const sub = opts.subredditName ?? 'unknown';
+      // First call keeps the legacy id (Phase 4 assertions); later calls
+      // get unique ids so "which post" assertions are meaningful.
+      const id =
+        this.submitCount === 1 ? 'mockpost123' : `mockpost123_${this.submitCount}`;
       return {
-        id: 'mockpost123',
-        url: `https://www.reddit.com/r/${sub}/comments/mockpost123`,
+        id,
+        url: `https://www.reddit.com/r/${sub}/comments/${id}`,
       };
     },
+    async submitComment(opts: { id: string; text: string }) {
+      if (this.failNextComment) {
+        this.failNextComment = false;
+        throw new Error('mock: submitComment failed');
+      }
+      this.comments.push({ id: opts.id, text: opts.text });
+      return { id: `mockcomment_${this.comments.length}` };
+    },
     async getCurrentUsername(): Promise<string | undefined> {
-      return 'mockuser';
+      return currentUsername;
     },
   };
 }

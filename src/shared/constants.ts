@@ -69,6 +69,12 @@ export const LEADERBOARD_SIZE = 10;
 export const DNA_MAX_DISPLAY = 30;
 /** Max characters in the shareable result string. */
 export const SHARE_MAX_LENGTH = 280;
+/**
+ * Phase 8 §8.4: streak values that trigger a milestone celebration.
+ * Checked server-side (updateStreak) and client-side (Streak component,
+ * fresh plays only).
+ */
+export const STREAK_MILESTONES = [3, 5, 7, 10, 14, 25, 30, 50, 100] as const;
 
 // ── Storage ────────────────────────────────────────────────────────
 /**
