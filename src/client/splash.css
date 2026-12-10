@@ -1,0 +1,182 @@
+/* DRIFT — inline splash stylesheet (Phase 5 §5.1)
+   Plain CSS on purpose: no Tailwind, no game bundle — this file loads on
+   EVERY feed impression, so every kilobyte is a UX cost. Self-contained
+   dark gradient card: distinctive on any Reddit theme, no dependency on
+   the card behind it. */
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: transparent;
+  overflow: hidden; /* an inline card must NEVER scroll */
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial,
+    sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#root {
+  height: 100%;
+}
+
+.splash {
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 300px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 20px 18px;
+  text-align: center;
+  color: #f2f3f5;
+  background:
+    radial-gradient(120% 90% at 50% 0%, #2a1533 0%, transparent 60%),
+    linear-gradient(165deg, #12121a 0%, #1a1226 55%, #241033 100%);
+  position: relative;
+  overflow: hidden;
+}
+
+/* Wordmark — heavy + tight, with a slow ambient sweep (§5.1:
+   transform/opacity only, >6s period = "alive", not "distracting"). */
+.splash-wordmark {
+  position: relative;
+  font-size: clamp(36px, 13vw, 46px);
+  font-weight: 900;
+  letter-spacing: -0.05em;
+  line-height: 1;
+  overflow: hidden;
+}
+
+.splash-wordmark::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    100deg,
+    transparent 32%,
+    rgba(255, 255, 255, 0.5) 50%,
+    transparent 68%
+  );
+  transform: translateX(-130%);
+  animation: splash-sweep 7s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes splash-sweep {
+  0%,
+  62% {
+    transform: translateX(-130%);
+  }
+  88%,
+  100% {
+    transform: translateX(130%);
+  }
+}
+
+/* Day badge — the single most important element for Daily-Content judging */
+.splash-day {
+  font-size: 15px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  padding: 4px 14px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #ff4500, #ff6a33);
+  color: #fff;
+  box-shadow: 0 2px 10px rgba(255, 69, 0, 0.35);
+}
+
+.splash-subtitle {
+  font-size: 14px;
+  font-weight: 700;
+  color: #b8bac0;
+  letter-spacing: -0.01em;
+}
+
+/* Mutation row — the "wait, the game changes?" hook */
+.splash-mutations {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.splash-mutation-emoji {
+  font-size: 19px;
+  line-height: 1;
+}
+
+.splash-mutations-label {
+  font-size: 12.5px;
+  color: #9a9da6;
+  font-weight: 600;
+}
+
+.splash-extinction {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #ffb27a;
+}
+
+/* Streak chip — only rendered when logged in with streak > 0.
+   Tier rules (Phase 8 §8.5): 1 → grey, 3+ → orange (base), 7+ → gradient. */
+.splash-streak {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #ffc59c;
+  background: rgba(255, 106, 51, 0.14);
+  border: 1px solid rgba(255, 106, 51, 0.4);
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.splash-streak.streak-chip-one {
+  color: #cfd2da;
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.splash-streak.streak-chip-hot {
+  background: linear-gradient(135deg, #ff7a1a, #ffc832);
+  border-color: transparent;
+  color: #1f1505;
+}
+
+/* One unmissable CTA — full width, well over the 44px touch minimum */
+.splash-play {
+  width: 100%;
+  min-height: 54px;
+  margin-top: 2px;
+  border: 0;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #ff4500, #ff7a45);
+  color: #fff;
+  font-size: 17px;
+  font-weight: 900;
+  letter-spacing: -0.01em;
+  box-shadow: 0 4px 16px rgba(255, 69, 0, 0.4);
+  transition: transform 120ms ease;
+}
+
+.splash-play:active {
+  transform: scale(0.98);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .splash-wordmark::after {
+    animation: none;
+    display: none;
+  }
+  .splash-play {
+    transition: none;
+  }
+}

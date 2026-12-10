@@ -29,6 +29,13 @@
         "location": "subreddit",
         "forUserType": "moderator",
         "endpoint": "/internal/menu/create-post"
+      },
+      {
+        "label": "⚡ [DEV] Force Advance Day",
+        "description": "Immediately triggers the daily advancement. Use for testing only.",
+        "location": "subreddit",
+        "forUserType": "moderator",
+        "endpoint": "/internal/menu/force-advance"
       }
     ]
   },

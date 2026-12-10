@@ -1,78 +1,95 @@
-import './index.css';
+/**
+ * DRIFT — expanded entry point (Phase 5 §5.2)
+ * ---------------------------------------------
+ * Deliberately boring: global.css in, React root up, <App /> under
+ * StrictMode inside an error boundary, plus a last-resort window handler
+ * that swaps in a reload fallback. All logic lives in <App /> — when
+ * something breaks, you know it's not the entry point.
+ *
+ * StrictMode note: dev double-invokes effects, so fetchInit fires twice
+ * in development (two identical /api/init requests — expected). The init
+ * effect is abort-safe: run 1 is cancelled by run 2, AbortError is
+ * ignored, no stale overwrite.
+ */
+import './styles/global.css';
 
-import { StrictMode } from 'react';
+import { Component, StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { navigateTo } from '@devvit/web/client';
-import { useCounter } from './hooks/useCounter';
+import { App } from './components/App';
 
-export const App = () => {
-  const { count, username, loading, increment, decrement } = useCounter();
-  return (
-    <div className="flex relative flex-col justify-center items-center min-h-screen gap-4 bg-white dark:bg-gray-900">
-      <img
-        className="object-contain w-1/2 max-w-[250px] mx-auto"
-        src="/snoo.png"
-        alt="Snoo"
-      />
-      <div className="flex flex-col items-center gap-2">
-        <h1 className="text-2xl font-bold text-center text-gray-900 dark:text-gray-100">
-          {username ? `Hey ${username} 👋` : ''}
-        </h1>
-        <p className="text-base text-center text-gray-600 dark:text-gray-300">
-          Edit{' '}
-          <span className="bg-[#e5ebee] dark:bg-gray-700 px-1 py-0.5 rounded">
-            src/client/game.tsx
-          </span>{' '}
-          to get started.
-        </p>
-      </div>
-      <div className="flex items-center justify-center mt-5">
-        <button
-          className="flex items-center justify-center bg-[#d93900] dark:bg-orange-600 text-white w-14 h-14 text-[2.5em] rounded-full cursor-pointer font-mono leading-none transition-colors hover:bg-[#c23300] dark:hover:bg-orange-700"
-          onClick={decrement}
-          disabled={loading}
-        >
-          -
-        </button>
-        <span className="text-[1.8em] font-medium mx-5 min-w-[50px] text-center leading-none text-gray-900 dark:text-white">
-          {loading ? '...' : count}
-        </span>
-        <button
-          className="flex items-center justify-center bg-[#d93900] dark:bg-orange-600 text-white w-14 h-14 text-[2.5em] rounded-full cursor-pointer font-mono leading-none transition-colors hover:bg-[#c23300] dark:hover:bg-orange-700"
-          onClick={increment}
-          disabled={loading}
-        >
-          +
-        </button>
-      </div>
-      <footer className="absolute bottom-4 left-1/2 -translate-x-1/2 flex gap-3 text-[0.8em] text-gray-600 dark:text-gray-400">
-        <button
-          className="cursor-pointer hover:text-gray-900 dark:hover:text-white transition-colors"
-          onClick={() => navigateTo('https://developers.reddit.com/docs')}
-        >
-          Docs
-        </button>
-        <span className="text-gray-300 dark:text-gray-600">|</span>
-        <button
-          className="cursor-pointer hover:text-gray-900 dark:hover:text-white transition-colors"
-          onClick={() => navigateTo('https://www.reddit.com/r/Devvit')}
-        >
-          r/Devvit
-        </button>
-        <span className="text-gray-300 dark:text-gray-600">|</span>
-        <button
-          className="cursor-pointer hover:text-gray-900 dark:hover:text-white transition-colors"
-          onClick={() => navigateTo('https://discord.com/invite/R7yu2wh9Qz')}
-        >
-          Discord
-        </button>
-      </footer>
-    </div>
-  );
-};
+const Fallback = () => (
+  <div
+    style={{
+      height: '100dvh',
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 14,
+      background: 'var(--drift-bg, #030303)',
+      color: 'var(--drift-text, #d7dadc)',
+      fontFamily: 'system-ui, sans-serif',
+      textAlign: 'center',
+      padding: 24,
+    }}
+  >
+    <strong style={{ fontSize: 30, letterSpacing: '-0.05em' }}>DRIFT</strong>
+    <p style={{ margin: 0 }}>Something went wrong — reload.</p>
+    <button
+      type="button"
+      onClick={() => window.location.reload()}
+      style={{
+        minHeight: 48,
+        padding: '0 22px',
+        borderRadius: 12,
+        border: 'none',
+        background: '#ff4500',
+        color: '#fff',
+        fontSize: 16,
+        fontWeight: 800,
+        cursor: 'pointer',
+      }}
+    >
+      Reload
+    </button>
+  </div>
+);
 
-createRoot(document.getElementById('root')!).render(
+class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+
+  override render(): ReactNode {
+    if (this.state.failed) return <Fallback />;
+    return this.props.children;
+  }
+}
+
+export { ErrorBoundary };
+
+const rootElement = document.getElementById('root');
+if (!rootElement) throw new Error('DRIFT: #root missing from game.html');
+
+const root = createRoot(rootElement);
+root.render(
   <StrictMode>
-    <App />
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
   </StrictMode>
 );
+
+// Last-resort net for anything that escapes React entirely.
+window.addEventListener('error', () => {
+  const el = document.getElementById('root');
+  if (el && !el.querySelector('.app-shell, [role="dialog"]')) {
+    el.innerHTML =
+      '<div style="height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#030303;color:#d7dadc;font-family:system-ui,sans-serif;text-align:center"><strong style="font-size:28px">DRIFT</strong><p>Something went wrong — reload.</p></div>';
+  }
+});
+window.addEventListener('unhandledrejection', (event) => {
+  console.error('[DRIFT] unhandled rejection:', event.reason);
+});
