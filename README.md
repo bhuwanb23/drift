@@ -1,27 +1,206 @@
-# DRIFT — Reddit's Game of the Day Hackathon
+<p align="center">
+  <img src="assets/banner-splash.png" alt="DRIFT — the daily game whose rules the community rewrites" width="100%">
+</p>
 
-**Docs + running code.** This folder holds the organized brief, research, playbooks, *and* the Devvit app source for **DRIFT** (app slug **`drift-v2`**) on Reddit's Developer Platform.
+<h1 align="center">DRIFT</h1>
 
----
+<p align="center"><b>The daily match-3 whose rules the community rewrites.</b><br>
+Play once. Vote once. Wake up to a different game.</p>
 
-## ⏰ Key facts (read first)
-
-| Item | Value |
-|------|-------|
-| Hackathon | Reddit's Game of the Day Hackathon (public, online, Devpost) |
-| Platform requirement | Must run on Reddit via **Devvit** (Devvit Web approach) |
-| Submissions open | **Nov 11, 2026 @ 12:00pm PST** (Nov 12 @ 1:30am IST) |
-| **Submission deadline** | **Dec 8, 2026 @ 6:00pm PST** = **Dec 9, 2026 @ 7:30am IST** ⚠️ imminent |
-| Judging window | Dec 9, 2026 12:00am PST → Dec 16, 2026 6:00pm PST |
-| Winners announced | On or around Dec 17, 2026 @ 3:00pm PST |
-| Prize pool | **$35,000** total (Best Daily Game $15k · Best Port $6k · 10 Honorable Mentions $1k · 6 Devvit Helpers $500 · 5 Feedback Awards $200) |
-| Chosen concept | **DRIFT** — the daily game whose rules the community votes to change |
-
-> Time-left context from the raw brief: as of **Dec 7, 2026 11:51pm PST** there were **~18.14 hours** to the deadline. Always use the absolute deadline above.
+<p align="center"><b>Devvit Web</b> · <b>React 19</b> · <b>Hono</b> · <b>TypeScript</b> · <b>Redis</b></p>
 
 ---
 
-## 📁 Document index
+## 🧬 What is DRIFT?
+
+DRIFT is a daily game on Reddit where **the rules evolve by community vote**. It starts as a
+simple 5×5 match-3 on Day 1, and every day the players vote on a *mutation* to add: gravity,
+fog of war, time bombs, mirrors… Every seventh day an **Extinction Event** flips the vote:
+the community removes one mutation instead.
+
+The game is a visual, playable take on **Nomic** — the game where "changing the rules is a
+move" — which has never been shipped as a fast, daily, visual game on a social platform.
+On Reddit it finally makes sense: **voting is already the core mechanic**.
+
+- 🧬 **One game, infinite directions** — no two subreddits' DRIFT evolves the same way.
+- 📅 **Zero content burden** — the community is the game designer; every day is new.
+- 🏆 **Streaks mean something** — 30 days of streak = 30 mutations endured and adapted to.
+- 🎯 **Same seed, same board** — everyone plays the same puzzle worldwide each day.
+
+Every day's mutation is recorded in the game's **DNA strand** ([diagram below](#-the-dna-strand)),
+so players can say *"I voted for the mutation that changed everything on Day 12."*
+
+## 🔁 How a day works
+
+<p align="center">
+  <img src="assets/diagram-game-loop.png" alt="The DRIFT daily loop: Play, Vote, Mutate, plus the weekly Extinction Event" width="100%">
+</p>
+
+| Phase | When | What happens |
+|-------|------|--------------|
+| **1 · Play** | All day | 15 moves on a seeded 5×5 board with today's active mutations. Score, rank, streak. |
+| **2 · Vote** | After your game | 3 candidate mutations, 1 vote per player. Live percentages. |
+| **3 · Mutate** | Midnight UTC (cron) | The winner joins tomorrow's active set, a new post is created, DNA grows a node. |
+| **⚰️ Extinction** | Every 7th day | The ballot flips: vote to **remove** one active mutation. Cap: 7 active. |
+
+## 🧫 The mutation system
+
+<p align="center">
+  <img src="assets/diagram-mutations.png" alt="MutationRunner hook pipeline and the eight MVP mutations" width="100%">
+</p>
+
+The engine is mutation-agnostic: a `MutationRunner` calls each active mutation's hooks in a fixed
+order (`onBoardGenerated`, `onBeforeSwap`, `onAfterSwap`, `onMatch`, `onAfterMatch`, `onMoveEnd`,
+`onScoreCalculation`, `renderOverlay`). A zero-mutation game runs exactly like the original match-3.
+
+| Mutation | Difficulty | Effect |
+|----------|:---:|--------|
+| 🌫️ Fog of War | ●● | 3 tiles hidden; tap to peek for 1s |
+| 🌀 Gravity | ●● | Tiles fall after every match |
+| 🦠 Contagion | ●●● | Adjacent tiles catch the matched color |
+| 💣 Time Bomb | ●●● | A tile detonates 5 moves after it appears |
+| 🪞 Mirror | ●● | The grid flips left-right every 4 moves |
+| 🕳️ Vortex | ●●● | The center pulls neighbors inward |
+| ❄️ Frozen | ● | 2 tiles locked in place |
+| 👻 Ghost Tile | ●●● | One tile lies about its color |
+
+Fog of War, Gravity and Time Bomb are fully implemented today; the remaining five are
+registered stubs scheduled for Phase 12.
+
+## 🧬 The DNA strand
+
+<p align="center">
+  <img src="assets/diagram-dna.png" alt="DNA strand history: one node per mutation added, one crossed node per extinction" width="100%">
+</p>
+
+Every add and every extinction is appended to a shared DNA history and rendered as a double-helix
+timeline in the game (gold pulse on today's node, last 30 nodes shown). The same data powers the
+"✨ NEW" pill on freshly added mutations.
+
+## 🎯 A run, in one card
+
+<p align="center">
+  <img src="assets/share-card.png" alt="Example DRIFT result card: score, rank, percentile, streak and today's mutations" width="85%">
+</p>
+
+Scoring: 3-match **100** · 4-match **250** · 5-match **500** · cascade combo **×1.5** ·
+unused move **+20**.
+
+## 🏗️ Architecture
+
+<p align="center">
+  <img src="assets/diagram-architecture.png" alt="DRIFT system architecture across client, Hono server and the Devvit platform" width="100%">
+</p>
+
+| Layer | Choice |
+|-------|--------|
+| Frontend | React 19 · Tailwind CSS 4 · Vite — two entrypoints: `splash.html` (inline feed card) and `game.html` (expanded game) |
+| Backend | Hono on the Devvit serverless runtime (Node 22), mounted at `src/server/index.ts` |
+| Shared contract | Zero-`any` TypeScript in `src/shared` (types, constants, mutation metadata, API shapes) |
+| Storage | Devvit Redis (`drift:*` keys; day-scoped keys expire after 8 days) |
+| Platform | Reddit Developer Platform via **Devvit Web** · app slug **`drift-v2`** |
+
+### Project structure
+
+```
+drift/
+├── src/
+│   ├── client/              # Runs inside the Reddit iframe
+│   │   ├── game.html        # Expanded view entrypoint
+│   │   ├── splash.html      # Inline feed entrypoint
+│   │   ├── components/      # App, Grid, Tile, Header, Results, Vote*, DNA*, Tutorial…
+│   │   ├── engine/          # Pure TS: SeededRandom, BoardGenerator, GameEngine, MutationRunner
+│   │   │   └── mutations/   # fog · gravity · timebomb (+ stubs), registry
+│   │   ├── hooks/           # useGame · useDevvit · useCountUp · useCounter
+│   │   └── utils/           # api · colors · share · mutationTooltips
+│   ├── server/             # Runs in the Devvit serverless environment
+│   │   ├── index.ts         # Hono app: logging, error boundary, route mounts
+│   │   ├── routes/          # api · triggers · menu · scheduler · forms
+│   │   ├── services/        # game · score · vote · streak · dailyAdvance
+│   │   ├── utils/           # errors · redis-keys · seeded-random
+│   │   └── core/            # post helpers
+│   └── shared/             # The contract: types · constants · mutation-meta · api
+├── assets/                  # Brand + diagram SVGs and PNGs (regenerated by generate.mjs)
+├── docs/                    # Brief, research, concept, blueprints, per-phase runbooks (01–25)
+├── tools/                   # tsconfig bases + pitch-video renderer
+├── devvit.json              # Devvit app config: entrypoints, menu, triggers, scheduler
+└── vite.config.ts           # React + Tailwind + Devvit plugins, @shared alias
+```
+
+## 🚀 Quick start
+
+**Prerequisites**
+
+- Node.js ≥ 24 (see `.nvmrc`) and npm
+- A Reddit account with access to the Developer Platform
+- A test subreddit you moderate (configured as `dev.subreddit` in `devvit.json` — currently `drift_v2_dev2`)
+
+```bash
+# 1. Install dependencies
+npm install
+
+# 2. Log in to Devvit (opens the Reddit auth flow)
+npm run login
+
+# 3. Start a playtest against the test subreddit
+npm run dev
+```
+
+**Common commands**
+
+| Command | What it does |
+|---------|--------------|
+| `npm run dev` | `devvit playtest` — live preview in your test subreddit |
+| `npm run build` | Vite production build into `dist/` |
+| `npm run test:types` | TypeScript project build (`tsc --build`) |
+| `npm run lint` | ESLint over `src/**/*.{ts,tsx}` |
+| `npm run test:unit` | Node test runner over `src/**/*.test.ts` |
+| `npm run deploy` | Type-check + lint + `devvit upload` |
+| `npm run launch` | Deploy + `devvit publish` |
+| `npm run prettier` | Format the repo |
+
+## 🧪 Testing & verification
+
+Beyond the unit runner, each subsystem has a **standalone verification suite** (pure Node, no
+browser, no Devvit needed) that is bundled with esbuild and exits non-zero on any failed check:
+
+| Suite | Covers |
+|-------|--------|
+| `src/client/engine/__tests__/engine-verify.ts` | determinism, immutability, matching, cascades, scoring |
+| `src/client/engine/__tests__/mutations-verify.ts` | mutation hooks, seed offsets, move-step replay |
+| `src/client/__tests__/ui-verify.tsx` | headless component markup (React static render) |
+| `src/server/__tests__/routes-verify.ts` | every route/guard against in-memory Devvit mocks |
+
+Example (the pattern is documented at the top of each file):
+
+```bash
+npx esbuild src/client/engine/__tests__/engine-verify.ts --bundle \
+  --platform=node --format=cjs --tsconfig=tools/tsconfig.base.json \
+  --outfile=verify.cjs && node verify.cjs
+```
+
+`routes-verify.ts` additionally needs
+`--alias:@devvit/web/server=./src/server/__tests__/mock-devvit.ts`.
+
+## 🎨 Visual identity
+
+<p align="center">
+  <img src="assets/brand-sheet.png" alt="DRIFT brand sheet: palette, typography, logo lockup and usage rules" width="100%">
+</p>
+
+<p align="center">
+  <img src="assets/logo-wordmark.png" alt="DRIFT wordmark" width="46%">
+  <img src="assets/icon-square.png" alt="DRIFT app icon" width="12%">
+</p>
+
+The brand is a dark plate, Reddit-orange accent, five tile colors and a helix mark built from the
+same five colors. All assets in `assets/` are generated from source:
+
+```bash
+node assets/generate.mjs   # regenerates every SVG + PNG in assets/
+```
+
+## 📚 Document index
 
 | Doc | Purpose |
 |-----|---------|
@@ -51,41 +230,43 @@
 | [docs/24-phase-10-runbook.md](docs/24-phase-10-runbook.md) | **Phase 10 runbook (✅ complete):** Daily Automation — cron daily-advance (10-step idempotent world evolution: vote winner → active list → DNA → new config → clock last), post auto-create + evolution comments, force-advance mod menu, midnight-race submit-score fix — **routes 348/348**, playtest **v0.0.6.2**, D1–D11 |
 | [docs/25-phase-11-runbook.md](docs/25-phase-11-runbook.md) | **Phase 11 runbook (✅ complete):** Personality layer — self-fetching DNAStrand (helix connectors, gold today-pulse, 30-day slice), 3-screen Tutorial (`totalGames===0` gate), tap-to-reveal mutation tooltips + ✨ NEW pills, 2s MutationIntro (exact animation timeline, NEW card first) — **ui-verify 262/262**, routes **349/349**, playtest **v0.0.8.2**, D1–D12 |
 
----
+## 📈 Where the build stands
 
-## 🧭 Current phase & rules of engagement
+| Phase | Scope | Verification |
+|-------|-------|--------------|
+| 1 ✅ | Scaffolding + Devvit login (`u/SuspiciousYak2676`, app `drift-v2`) | live |
+| 2 ✅ | Shared contract: types, constants, mutation meta, Redis keys | zero `any` |
+| 3 ✅ | Pure game engine: seeded RNG, board generator, match/cascade/score | engine **102/102** |
+| 4 ✅ | Server layer: Hono app, services, API routes, triggers/menu/scheduler | routes 181→**200/200** + live Day-1 trigger |
+| 5 ✅ | Client shell: splash + game entrypoints, App state machine, api/useDevvit | harness **200/200** |
+| 6 ✅ | Game UI: grid/tiles/header, timed animation pipeline, selection machine | **ui-verify 64/64** · playtest v0.0.2.86 |
+| 7 ✅ | Mutation system: runner, hooks, Fog/Gravity/TimeBomb, overlay, step replay | mutations **68/68** · ui 78/78 · routes 200/200 · v0.0.3.2 |
+| 8 ✅ | Scoring, leaderboard, streaks, share card | ui **154/154** · routes 218/218 · v0.0.4.2 |
+| 9 ✅ | Voting system: ballots, guards, extinction votes, gated tallies | ui **203/203** · routes 260/260 · v0.0.5.2 |
+| 10 ✅ | Daily automation: idempotent cron advance, post creation, force-advance | routes **348/348** · v0.0.6.2 |
+| 11 ✅ | Personality: DNA strand, tutorial, tooltips, mutation intro | ui **262/262** · routes 349/349 · v0.0.8.2 |
+| 12 ⏳ | Polish / animation / edge cases / remaining 5 mutations | awaiting deep-dive |
 
-- **Phase: CODING — Phase 1 ✅, Phase 2 ✅, Phase 3 ✅ (engine, 102/102), Phase 4 ✅ (server, 200/200 + live trigger), Phase 5 ✅ (client shell, both entrypoints), Phase 6 ✅ code-complete (Game UI; ui-verify 64/64), Phase 7 ✅ complete (Mutation System; mutations-verify 68/68), Phase 8 ✅ complete (Scoring/Leaderboard/Streak/Share; ui-verify 154/154, routes 218/218), Phase 9 ✅ complete (Voting System; ui-verify 203/203, routes 260/260), Phase 10 ✅ complete (Daily Automation; routes 348/348, playtest v0.0.6.2), Phase 11 ✅ complete (Personality layer; ui-verify 262/262, routes 349/349, playtest v0.0.8.2).** Awaiting Phase 12 deep-dive from user (Polish / Animation / Edge Cases / Remaining Mutations). Each phase gets a runbook doc (15+) and execution in the workspace.
-- **Auth & app (2026-12-08):** logged in as **u/SuspiciousYak2676**; app slug **`drift-v2`** (platform code redeemed via `devvit init --force`); `devvit list apps` shows drift-v1 + drift-v2. Token at `~/.devvit/token`. See [docs/15-phase-01-runbook.md](docs/15-phase-01-runbook.md).
-- **Runtime:** toolchain **removed** (user request) — using **system Node v20.20.2** + npm 10.8.2; CLI via **`npx devvit …`**. tsc/lint/build green on node 20.
-- **Workspace budget:** 180.8 MB/2,871 files → **0.6 MB/62 files** (limit 128 MB / 10,000) ✅
-- **Phase 2 status:** ✅ — `src/shared/{types,mutation-meta,constants}.ts` + `server/utils/redis-keys.ts` + `@shared/*` aliases; zero `any`. See [docs/16-phase-02-runbook.md](docs/16-phase-02-runbook.md).
-- **Phase 3 status:** ✅ — `src/client/engine/{SeededRandom,BoardGenerator,GameEngine}.ts` + `__tests__/engine-verify.ts` (102/102); determinism/immutability/zero-side-effects proven; `Board.tiles` now nullable. See [docs/17-phase-03-runbook.md](docs/17-phase-03-runbook.md) (2 deviations flagged: per-move movesBonus, onMatch initial-round-only).
-- **Phase 4 status:** ✅ — `src/server/` rebuilt: `index.ts` (log + error boundary + mounts), `routes/{api,triggers,menu,scheduler}.ts`, `services/{game,score,vote,streak}Service.ts`, `utils/{errors,seeded-random}.ts` + `postIdKey`; forms.ts/core/post.ts deleted; `devvit.json` menu → `/internal/menu/create-post`. Verification: tsc/lint/build 0, route harness **181/181 → 200/200 after Phase 5 amendments**, **live** `[trigger] on-app-install: Day 1 config written` via `devvit logs` (fresh install v0.0.2). See [docs/18-phase-04-runbook.md](docs/18-phase-04-runbook.md) (D1–D6 deviations flagged: context-import pattern, share-Top% formula, 400-on-malformed-JSON, unused breakdown param, menu navigateTo, partial tallies typing).
-- **Phase 5 status:** ✅ code complete — two-entrypoint client: `splash.tsx`+`splash.css` (lean feed card, `/api/splash` 800ms, generic fallback, expansion key `'game'`), `game.tsx`+`styles/global.css` (StrictMode + ErrorBoundary), `components/App.tsx` (11-state machine, login gate, engine-wired minimal board, results/vote/share), `hooks/useDevvit.ts`, `utils/api.ts` (typed ApiError, read-retry/no-mutation-retry); template counter + `shared/api.ts` deleted. Four contract amendments landed server-side first (splash route, `todayResult`, server-derived identity, tutorial=`totalGames===0`). tsc/lint/build 0; both HTMLs emit; harness **200/200**. Browser pass (spec steps 2–10) + post-login path hard-coding pending — see [docs/19-phase-05-runbook.md](docs/19-phase-05-runbook.md) (D1–D6).
-- **Phase 6 status:** ✅ code complete — Game UI per deep dive: `components/{Tile,Grid,Header,GameInfo}.tsx`, `hooks/useGame.ts` (useRef engine + reducer + timed pipeline: swap 200 / clear 300 / fill 150, cascades, snap-back, denied flash, scan wave, freeze+tally), `utils/colors.tsx` (TILE_COLORS single source + shape SVGs), App amended (module-level GameScreen, Header everywhere, SUBMITTING+Retry failure path, voted→DNA button), global.css (grid `min()` sizing, 5 tile layers, all keyframes, landscape banner). `SeededRandom.clone()` added for intermediate-board reconstruction (**Phase 7 rework flag**). Suites: tsc 0, lint 0, engine **102/102**, **ui-verify 64/64** (new headless suite), build 0, playtest **v0.0.2.86**. See [docs/20-phase-06-runbook.md](docs/20-phase-06-runbook.md) (D1–D7).
-- **Phase 7 status:** ✅ complete — Mutation System per deep dive: `engine/MutationRunner.ts` (8 hooks, seed offsets, empty-runner identity), `engine/mutations/{fog,gravity,timebomb,index}.ts` (registry: 3 real + 5 stubs, exhaustive `Record<MutationId,…>`), GameEngine surgery (MoveStep recording, CascadeHooks, ctor runner, post-move fill, scoreDelta penalties), `hooks/useGame.ts` rewritten to step-replay (overlay sync, peeking, gravity fall vars, detonation/shake), `components/MutationOverlay.tsx` (clouds + blasts, pointer-events:none), Tile/Grid/App/GameInfo/global.css amended (arming chips, fall keyframes, zone-shake, bomb-strip gate fix). Temporary `activeMutations: ['fog','gravity','timebomb']` hardcode in `initializeDay1` for §7.12 testing — **remove before submission** (runbook 21 §3). Suites: tsc 0, lint 0, engine **102/102**, **mutations-verify 68/68** (new), **ui-verify 78/78**, routes **200/200**, build 0, playtest **v0.0.3.2**. See [docs/21-phase-07-runbook.md](docs/21-phase-07-runbook.md) (D1–D9).
-- **Phase 8 status:** ✅ complete — Scoring/Leaderboard/Player systems per deep dive: `components/{Results,Leaderboard,Streak,ScoreBreakdown}.tsx` (reveal timeline, count-up hero, 8 tiers + #1 banner/confetti, gap-row leaderboard with skeleton/empty/refresh, streak modes + milestones + broken state), `hooks/useCountUp.ts` (RAF ease-out-cubic), `utils/share.ts` (share text ≤280 with ordered trimming + native→clipboard→manual chain), `streakService` expanded (milestones, `highestStreak`, read-only `effectiveStreak` on init — types += `PlayerState.highestStreak`), App keeps the final board mounted under the Results overlay + vote/leaderboard sheets. Suites: tsc 0, lint 0, engine 102, mutations 68, **ui-verify 154/154**, **routes 218/218**, build 0, playtest **v0.0.4.2**. See [docs/22-phase-08-runbook.md](docs/22-phase-08-runbook.md) (D1–D11).
+**Known follow-ups before submission**
 
-- **Phase 9 status:** ✅ complete — Voting System per deep dive: server = `computeVoteOptions` (extinction iff `day%7===0 && active>0`, 0-active converts to add-day; Rule 1 never relaxed; Rule 2 two-day removal cooldown from history last-14; relax-cooldown-first when pool <3) used by both `generateDayConfig` and `initializeDay1` (which now persists `activeMutationsKey` + resets history before the ballot), ballot mirrored in `dayVoteOptsKey` (TTL 8d) + `DayConfig.voteOptions`, vote route with the exact 6-guard order ending in atomic **`hSetNX` → 409**, `GET /api/vote-tallies` gated 403-for-non-voters, init returns `userVotedFor`/`voteTallies` only when voted, choices hash `drift:day:{N}:vote_choices` (8d TTL); client = `MutationVote` state machine (LOCKED→PENDING→CONFIRMING→SUBMITTING→VOTED / ALREADY / ERROR) + `VoteCard` inline confirmation (150ms expand, 10s auto-cancel, only other cards disabled) + `VoteBar` (hidden pre-vote, 600ms fill grow staggered 0/100/200ms, 1dp %, count <15% hidden, 🏆/Tied) + `ExtinctionHeader` (crimson, flicker, 🗑️ cards, danger red) inside the Results panel below the vote CTA (`scrollIntoView`). Suites: tsc 0, lint 0, engine 102, mutations 68, **ui-verify 203/203**, **routes 260/260**, build 0, playtest **v0.0.5.2**. See [docs/23-phase-09-runbook.md](docs/23-phase-09-runbook.md) (D1–D9).
+- Remove the Phase 7 playtest hardcode in `initializeDay1` (`src/server/services/gameService.ts`) that forces `['fog','gravity','timebomb']` on Day 1, and restore the `'[]'` expectation in `routes-verify.ts`.
+- Browser passes for Phases 5–11 (the automated suites are green; the human pass is pending).
+- Devpost team members + any remaining branding inputs.
 
-- **Phase 10 status:** ✅ complete — Daily Automation per deep dive: `dailyAdvanceService.runDailyAdvance` (shared by cron `POST /internal/scheduler/daily-advance` and the new mod-menu `⚡ [DEV] Force Advance Day`) implements the 10-step advance — Step 0 duplicate guard via `drift:last_advance_at` (2h cron / 5min force windows) + resume of interrupted runs (config exists, clock stuck ⇒ skip to increment — no freeze), winner via `getWinningMutation` (seeded `seed+999` tiebreak, 0 votes ⇒ silent skip), JSON-array active-list add/remove with already-present/cap-7 guards (oldest-first append), DNA **and** mutation-history appends (Rule 2 cooldown source), `generateDayConfig` for Day N+1, **clock written last**, then non-critical post creation (§10.2 titles) + evolution comment on yesterday's post (§10.3 formats, idempotency marker) — failures log-only, never roll back. onAppInstall now attempts the founding post; `/api/submit-score` accepts `dayNumber === currentDay-1` (midnight-race fix, all day-scoped keys follow the game day). Suites: tsc 0, lint 0, engine 102, mutations 68, ui 203, **routes 348/348** (S14: 88 checks — idempotency/resume/extinction/cap/post+comment failure/force windows/rollover), build 0, playtest **v0.0.6.2**. See [docs/24-phase-10-runbook.md](docs/24-phase-10-runbook.md) (D1–D11).
-- **Phase 11 status:** ✅ complete — Personality layer per deep dive: `DNAStrand.tsx` (self-fetching per §11.2 — `DNAResponse` gained `currentDay`, no second GET; zero-width node columns so the 72px SVG helix IS the center-to-center gap; gold `dna-pulse` on today with last-node fallback; `slice(-30)` + clip note; skeleton/error/empty states, `useLayoutEffect` auto-scroll to end), `Tutorial.tsx` (3 screens, exact copy, dots + Skip + swipe right=back/left=forward, `key`-remount 200ms exit → 200ms-delayed enter, gate = `totalGames===0`, localStorage written only), `mutationTooltips.ts` + Header surgery (8 blurbs/tips, badge colors, tap-to-reveal with click-handler edge clamp + outside-tap close, ✨ NEW gold pills fed by `newMutationId` = last DNA node matching today), `MutationIntro.tsx` (backdrop 0–300 / title 100–500 / cards 400+150i / countdown 1500 / dismiss 2000, NEW card first with scale + badge pulse, tap-to-skip, grid visible but `pointer-events:none`; Day 1's empty list never mounts it). Intro-once is **state, not a render-read ref** (`react-hooks/refs` bans render-time ref reads — D6). Suites: tsc 0, lint 0, engine 102, mutations 68, **ui-verify 262/262** (59 new), **routes 349/349**, build 0, playtest **v0.0.8.2**. See [docs/25-phase-11-runbook.md](docs/25-phase-11-runbook.md) (D1–D12).
-- **Pipeline:** phase docs → execute → verify → next phase → playtest → submit.
-- Runbook deviations logged in docs 15/16/17/18 — reconcile docs 09/12 in a later pass.
+## 🏆 Hackathon facts
 
-## 📥 Inputs still needed (from you)
+Built for **Reddit's Game of the Day Hackathon** (public, online, Devpost). Full brief in
+[docs/01-hackathon-brief.md](docs/01-hackathon-brief.md).
 
-- [x] App name → **`drift-v2`** (platform-registered) · [ ] Devpost team members
-- [ ] **Test subreddit** (public, **<200 members**, you're mod — e.g. `r/DriftGameDev`) → I set `dev.subreddit` + run playtest to close Phase 1's live checks
-- [x] **Phase 3 deep-dive** (Core Game Engine) → ✅ executed, runbook 17
-- [x] **Phase 4 deep-dive** (Server Layer) → ✅ executed, runbook 18 (D1–D6 await user review)
-- [x] **Phase 5 deep-dive** (Client Shell) → ✅ code complete, runbook 19 (browser pass + D1–D6 await user)
-- [x] **Phase 6 deep-dive** (Game UI) → ✅ code complete, runbook 20 (browser pass + D1–D7 await user)
-- [x] **Phase 7 deep-dive** (Mutation System) → ✅ complete, runbook 21 (browser pass + D1–D9 + temp hardcode await user)
-- [x] **Phase 8 deep-dive** (Scoring/Leaderboard/Player) → ✅ complete, runbook 22 (browser pass + D1–D11 await user)
-- [x] **Phase 9 deep-dive** (Voting System) → ✅ complete, runbook 23 (browser pass + D1–D9 await user; awaiting Phase 10 GO — Daily Automation)
-- [x] **Phase 10 deep-dive** (Daily Automation) → ✅ complete, runbook 24 (browser pass + D1–D11 await user)
-- [x] **Phase 11 deep-dive** (Personality layer: DNA strand, Tutorial, tooltips, MutationIntro) → ✅ complete, runbook 25 (browser pass + D1–D12 await user; awaiting Phase 12 GO — Polish/Animation/Edge Cases/Remaining Mutations)
-- [ ] Any remaining raw data / branding prefs
-- [ ] Review consistency flags in doc 11 §5 (MAX_MOVES 12 vs 15, MVP mutation set, seed strategy)
+| Item | Value |
+|------|-------|
+| Platform requirement | Must run on Reddit via **Devvit** (Devvit Web approach) |
+| Submissions opened | Nov 11, 2026 @ 12:00pm PST |
+| Submission deadline (per brief) | Dec 8, 2026 @ 6:00pm PST |
+| Judging window | Dec 9 → Dec 16, 2026 6:00pm PST |
+| Winners announced | On or around Dec 17, 2026 @ 3:00pm PST |
+| Prize pool | **$35,000** (Best Daily Game $15k · Best Port $6k · 10 Honorable Mentions $1k · 6 Devvit Helpers $500 · 5 Feedback Awards $200) |
+
+## 📄 License
+
+BSD-3-Clause. See [LICENSE](LICENSE).
