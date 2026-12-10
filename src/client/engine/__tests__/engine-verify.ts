@@ -34,6 +34,7 @@ import {
   tileAt,
 } from '../GameEngine';
 import { SeededRandom } from '../SeededRandom';
+import { MutationRunner } from '../MutationRunner';
 
 // ── Tiny check harness ────────────────────────────────────────────────
 
@@ -572,7 +573,7 @@ section('8. calculateScore (formula)');
 section('9. GameState construction');
 
 {
-  const state = new GameState(12345, []);
+  const state = new GameState(12345, new MutationRunner([]));
   check('starting board match-free', findMatches(state.board).length === 0);
   check('starting board has valid moves', hasValidMoves(state.board));
   check(`movesRemaining = MAX_MOVES (${MAX_MOVES})`, state.movesRemaining === MAX_MOVES);
@@ -597,7 +598,7 @@ section('9. GameState construction');
     voteOptions: [],
     createdAt: 0,
   };
-  const short = new GameState(12345, [], cfg);
+  const short = new GameState(12345, new MutationRunner([]), cfg);
   check('dayConfig.maxMoves honored (4)', short.movesRemaining === 4);
 }
 
@@ -607,7 +608,7 @@ section('10. makeMove (orchestration)');
 
 {
   // Valid move.
-  const state = new GameState(12345, []);
+  const state = new GameState(12345, new MutationRunner([]));
   const pair = firstValidPair(state.board);
   check('found a valid opening move', pair !== null);
   if (pair) {
@@ -638,7 +639,7 @@ section('10. makeMove (orchestration)');
     const b = generate(seed, 5, 5);
     noMatchPair = firstNoMatchPair(b);
     if (noMatchPair) {
-      const s2 = new GameState(seed, []);
+      const s2 = new GameState(seed, new MutationRunner([]));
       const before = s2.movesRemaining;
       const res = s2.makeMove(noMatchPair.pos1, noMatchPair.pos2);
       check('invalid no_match swap → valid: false, reason set', !res.valid && res.reason === 'no_match');
@@ -657,7 +658,7 @@ section('10. makeMove (orchestration)');
       board,
     }),
   };
-  const blocked = new GameState(12345, [blocker]);
+  const blocked = new GameState(12345, new MutationRunner([blocker]));
   const blockedRes = blocked.makeMove({ row: 0, col: 0 }, { row: 0, col: 1 });
   check(
     'onBeforeSwap block → valid: false, reason "frozen"',
@@ -672,7 +673,7 @@ section('10. makeMove (orchestration)');
   );
 
   // Game-over guard.
-  const over = new GameState(12345, []);
+  const over = new GameState(12345, new MutationRunner([]));
   over.isGameOver = true;
   over.gameOverReason = 'no_moves_remaining';
   const guardRes = over.makeMove({ row: 0, col: 0 }, { row: 0, col: 1 });
@@ -684,7 +685,7 @@ section('10. makeMove (orchestration)');
 section('11. Full game session → game over → getResult');
 
 function playOut(seed: number): GameState {
-  const state = new GameState(seed, []);
+  const state = new GameState(seed, new MutationRunner([]));
   let guard = 0;
   while (!state.isGameOver && guard < 40) {
     guard += 1;

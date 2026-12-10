@@ -26,6 +26,7 @@ import {
 import type {
   Board,
   DayConfig,
+  FallData,
   GameResult,
   MatchResult,
   Mutation,
@@ -35,6 +36,7 @@ import type {
   TileState,
 } from '@shared/types';
 import { createTile, generate } from './BoardGenerator';
+import { MutationRunner } from './MutationRunner';
 import { SeededRandom } from './SeededRandom';
 
 // ── Result / record types (deep dive allows engine-local definitions) ──
@@ -88,6 +90,21 @@ export interface MoveRecord {
   reason?: string;
 }
 
+/**
+ * One recorded animation step (Phase 7 §7.3). The engine computes the
+ * whole move instantly and records every intermediate board here — the
+ * UI replays them with timed waits (this replaced Phase 6's rng-clone
+ * reconstruction, which mutations would have broken).
+ */
+export type MoveStep =
+  | { kind: 'swap'; board: Board }
+  | { kind: 'explode'; board: Board; matches: MatchResult[] }
+  | { kind: 'clear'; board: Board }
+  | { kind: 'fill'; board: Board; fallData?: FallData }
+  | { kind: 'move-end'; board: Board; tick?: Position }
+  | { kind: 'detonate'; board: Board; positions: Position[]; scoreDelta: number }
+  | { kind: 'complete'; board: Board };
+
 /** What the React UI receives after every attempted move (§3.9). */
 export interface MoveAttemptResult {
   valid: boolean;
@@ -102,10 +119,19 @@ export interface MoveAttemptResult {
   scoreBreakdown: ScoreBreakdown;
   /** Rejection reason for UI feedback ("no_match", "frozen", "game_over", …). */
   reason?: string;
+  /** Timed replay sequence for the UI. Empty for free-invalid swaps. */
+  steps: MoveStep[];
 }
 
 /** Hard cap on cascade rounds per move — hypothetical mutation-bug guard (§3.7). */
 const MAX_CASCADE_DEPTH = 20;
+
+/** Narrow a mutation-supplied gameOverReason string to the engine union. */
+function isGameOverReason(reason: string | undefined): reason is GameOverReason {
+  return (
+    reason === 'no_moves_remaining' || reason === 'no_valid_moves' || reason === 'bomb_detonated'
+  );
+}
 
 // ── Small immutable helpers ───────────────────────────────────────────
 
@@ -301,14 +327,29 @@ export function fillGaps(board: Board, rng: SeededRandom): Board {
  * [initialRound, ...allMatches] with combos at index ≥ 1, matching the
  * deep dive's "all_matches[1]+ are combos").
  *
- * `runAfterMatch` is an optional hook runner — omitted ⇒ fully pure
- * (verification calls it with two args only; GameState passes the runner).
+ * Third param (Phase 7 §7.3): either the legacy `runAfterMatch` function
+ * (kept for verification — omitted ⇒ fully pure) or a CascadeHooks
+ * object: onMatch (Contagion in cascades), onAfterMatch (Gravity fill /
+ * skipBaseFill), onStep (animation-step recording for the UI).
  */
+export interface CascadeHooks {
+  onMatch?: (board: Board, matches: MatchResult[]) => { board: Board; bonusScore: number };
+  onAfterMatch?: (
+    board: Board,
+    matches: MatchResult[]
+  ) => { board: Board; skipBaseFill?: boolean; fallData?: FallData };
+  onStep?: (step: MoveStep) => void;
+}
+
 export function processCascades(
   board: Board,
   rng: SeededRandom,
-  runAfterMatch?: (board: Board, matches: MatchResult[]) => Board
+  hooks?: ((board: Board, matches: MatchResult[]) => Board) | CascadeHooks
 ): CascadeResult {
+  const h: CascadeHooks | undefined =
+    typeof hooks === 'function'
+      ? { onAfterMatch: (b, ms) => ({ board: hooks(b, ms) }) }
+      : hooks;
   let current = board;
   const allMatches: MatchResult[][] = [];
   let cascadeDepth = 0;
@@ -319,9 +360,20 @@ export function processCascades(
 
     const comboMatches = matches.map((m) => ({ ...m, isCombo: true }));
     allMatches.push(comboMatches);
+    if (h?.onMatch) current = h.onMatch(current, comboMatches).board;
+    h?.onStep?.({ kind: 'explode', board: current, matches: comboMatches });
     current = clearMatches(current, comboMatches);
-    if (runAfterMatch) current = runAfterMatch(current, comboMatches);
-    current = fillGaps(current, rng);
+    h?.onStep?.({ kind: 'clear', board: current });
+    const after = h?.onAfterMatch
+      ? h.onAfterMatch(current, comboMatches)
+      : { board: current, skipBaseFill: false };
+    current = after.board;
+    if (!after.skipBaseFill) current = fillGaps(current, rng);
+    h?.onStep?.({
+      kind: 'fill',
+      board: current,
+      ...(after.fallData ? { fallData: after.fallData } : {}),
+    });
     cascadeDepth += 1;
   }
   // Cap hit (theoretical — never on 5×5/5-color): board may still contain
@@ -412,12 +464,16 @@ export class GameState {
     total: 0,
   };
   readonly rng: SeededRandom;
+  /** Phase 7: the engine is mutation-agnostic — it only talks to the runner. */
+  readonly runner: MutationRunner;
+  /** Derived view of the runner's mutations (compat + dayConfig fallback). */
   readonly activeMutations: Mutation[];
   readonly dayConfig: DayConfig;
 
-  constructor(seed: number, activeMutations: Mutation[] = [], dayConfig?: DayConfig) {
+  constructor(seed: number, runner: MutationRunner, dayConfig?: DayConfig) {
     this.rng = new SeededRandom(seed);
-    this.activeMutations = [...activeMutations];
+    this.runner = runner;
+    this.activeMutations = runner.activeMutations;
     this.dayConfig = dayConfig ?? {
       dayNumber: 0,
       seed: seed >>> 0,
@@ -430,11 +486,11 @@ export class GameState {
     };
     this.movesRemaining = this.dayConfig.maxMoves;
 
-    let board = generate(seed, this.dayConfig.gridSize, COLORS_COUNT);
-    for (const m of this.activeMutations) {
-      if (m.onBoardGenerated) board = m.onBoardGenerated(board, seed);
-    }
-    this.board = board;
+    // Base generation (pure) → runner applies placement hooks (fog/bomb/…)
+    // with per-mutation seed offsets. Equivalent to the §7.3 "inside
+    // BoardGenerator" placement while keeping BoardGenerator pure.
+    const base = generate(seed, this.dayConfig.gridSize, COLORS_COUNT);
+    this.board = this.runner.applyBoardGenerated(base, seed);
   }
 
   /**
@@ -462,27 +518,19 @@ export class GameState {
         movesRemaining: this.movesRemaining,
         scoreBreakdown: this.scoreBreakdown,
         reason: 'game_over',
+        steps: [],
       };
     }
 
-    // Step 2 — onBeforeSwap hooks. A block ("frozen") COSTS a move (§3.9).
-    let working = this.board;
-    let blockedReason: string | null = null;
-    for (const m of this.activeMutations) {
-      if (!m.onBeforeSwap) continue;
-      const res = m.onBeforeSwap(working, pos1, pos2);
-      working = res.board;
-      if (!res.allowed) {
-        blockedReason = 'frozen';
-        break;
-      }
-    }
-    if (blockedReason !== null) {
-      return this.finalizeBlockedMove(pos1, pos2, boardBefore, blockedReason);
+    // Step 2 — applyBeforeSwap (short-circuit on first denial). A block
+    // ("frozen") COSTS a move (§3.9).
+    const before = this.runner.applyBeforeSwap(this.board, pos1, pos2);
+    if (!before.allowed) {
+      return this.finalizeBlockedMove(pos1, pos2, boardBefore, before.reason ?? 'frozen');
     }
 
     // Step 3 — swap. Invalid swaps are FREE (no decrement, no hooks).
-    const swapResult = swap(working, pos1, pos2);
+    const swapResult = swap(before.board, pos1, pos2);
     if (!swapResult.valid) {
       if (swapResult.reason === 'frozen') {
         return this.finalizeBlockedMove(pos1, pos2, boardBefore, 'frozen');
@@ -499,43 +547,48 @@ export class GameState {
         movesRemaining: this.movesRemaining,
         scoreBreakdown: this.scoreBreakdown,
         reason: swapResult.reason ?? 'invalid',
+        steps: [],
       };
     }
 
-    // Step 4 — onAfterSwap hooks (Mirror flip, Vortex pull — Phase 7).
-    let board = swapResult.board;
-    for (const m of this.activeMutations) {
-      if (m.onAfterSwap) board = m.onAfterSwap(board, pos1, pos2);
-    }
+    // Step 4 — applyAfterSwap (Mirror flip, Vortex pull) + swap step for
+    // the UI (translate plays on the OLD board, then this lands).
+    const steps: MoveStep[] = [];
+    let board = this.runner.applyAfterSwap(swapResult.board, pos1, pos2, this.moveNumber);
+    steps.push({ kind: 'swap', board });
 
-    // Steps 5–6 — initial round: find → onMatch (before clearing!) →
-    // clear → onAfterMatch → fill.
+    // Steps 5–6 — initial round: find → applyOnMatch (before clearing!) →
+    // explode step → clear → applyAfterMatch (Gravity may pre-fill) → fill.
     const matchesFound: MatchResult[][] = [];
     let matchBonus = 0; // onMatch bonusScore accumulator → mutationBonus
     const initialMatches = findMatches(board);
     if (initialMatches.length > 0) {
       matchesFound.push(initialMatches);
-      for (const m of this.activeMutations) {
-        if (m.onMatch) {
-          const res = m.onMatch(board, initialMatches);
-          board = res.board;
-          matchBonus += res.bonusScore;
-        }
-      }
+      const matched = this.runner.applyOnMatch(board, initialMatches);
+      board = matched.board;
+      matchBonus += matched.bonusScore;
+      steps.push({ kind: 'explode', board, matches: initialMatches });
       board = clearMatches(board, initialMatches);
-      for (const m of this.activeMutations) {
-        if (m.onAfterMatch) board = m.onAfterMatch(board, initialMatches);
-      }
-      board = fillGaps(board, this.rng);
+      steps.push({ kind: 'clear', board });
+      const after = this.runner.applyAfterMatch(board, initialMatches, this.rng);
+      board = after.board;
+      if (!after.skipBaseFill) board = fillGaps(board, this.rng);
+      steps.push({
+        kind: 'fill',
+        board,
+        ...(after.fallData ? { fallData: after.fallData } : {}),
+      });
     }
 
-    // Step 7 — cascades (runner = onAfterMatch hooks, per round).
-    const cascade = processCascades(board, this.rng, (b, ms) => {
-      let next = b;
-      for (const m of this.activeMutations) {
-        if (m.onAfterMatch) next = m.onAfterMatch(next, ms);
-      }
-      return next;
+    // Step 7 — cascades (onMatch + onAfterMatch + step recording per round).
+    const cascade = processCascades(board, this.rng, {
+      onMatch: (b, ms) => {
+        const r = this.runner.applyOnMatch(b, ms);
+        matchBonus += r.bonusScore;
+        return r;
+      },
+      onAfterMatch: (b, ms) => this.runner.applyAfterMatch(b, ms, this.rng),
+      onStep: (step) => steps.push(step),
     });
     board = cascade.finalBoard;
     if (cascade.allMatches.length > 0) matchesFound.push(...cascade.allMatches);
@@ -547,10 +600,7 @@ export class GameState {
       this.movesRemaining - 1
     );
     const flatMatches = matchesFound.flat();
-    let afterHooks = baseScore;
-    for (const m of this.activeMutations) {
-      if (m.onScoreCalculation) afterHooks = m.onScoreCalculation(afterHooks, flatMatches, board);
-    }
+    const afterHooks = this.runner.applyScoreCalculation(baseScore, flatMatches, board);
     const calcDelta = afterHooks - baseScore;
     const moveBreakdown: ScoreBreakdown = {
       matchPoints: breakdown.matchPoints,
@@ -588,21 +638,19 @@ export class GameState {
     this.movesRemaining -= 1;
     this.moveNumber += 1;
 
-    // Step 10 — onMoveEnd hooks (TimeBomb ticks, may force game over).
-    let forcedGameOver = false;
-    for (const m of this.activeMutations) {
-      if (m.onMoveEnd) {
-        const res = m.onMoveEnd(board, this.moveNumber);
-        board = res.board;
-        if (res.gameOver) forcedGameOver = true;
-      }
-    }
+    // Step 10 — applyMoveEnd (TimeBomb ticks/detonates) + post-move fill
+    // for detonation gaps (§7.9).
+    const moveEnd = this.runMoveEnd(board, steps);
+    board = moveEnd.board;
+    if (moveEnd.postMatches.length > 0) matchesFound.push(...moveEnd.postMatches);
 
-    // Steps 11–12 — store board + game-over checks (bomb wins ties).
+    // Steps 11–12 — store board + game-over checks (forced reason wins ties).
     this.board = board;
-    if (forcedGameOver) {
+    if (moveEnd.forcedGameOver) {
       this.isGameOver = true;
-      this.gameOverReason = 'bomb_detonated';
+      this.gameOverReason = isGameOverReason(moveEnd.gameOverReason)
+        ? moveEnd.gameOverReason
+        : 'bomb_detonated';
     } else if (this.movesRemaining <= 0) {
       this.isGameOver = true;
       this.gameOverReason = 'no_moves_remaining';
@@ -623,7 +671,8 @@ export class GameState {
       boardAfter: this.board,
     });
 
-    // Step 14 — the UI's result.
+    // Step 14 — the UI's result (complete step closes the replay).
+    steps.push({ kind: 'complete', board: this.board });
     return {
       valid: true,
       scoreGained,
@@ -635,7 +684,72 @@ export class GameState {
       newScore: this.score,
       movesRemaining: this.movesRemaining,
       scoreBreakdown: this.scoreBreakdown,
+      steps,
     };
+  }
+
+  /**
+   * Step 10 shared by valid and blocked moves: applyMoveEnd → detonate/
+   * move-end step → scoreDelta → post-move fill + cascades for gaps
+   * (§7.9). Post-move cascade matches are recorded for history but scored
+   * by NO move (the score step already ran) — documented in runbook 21.
+   */
+  private runMoveEnd(
+    board: Board,
+    steps: MoveStep[]
+  ): {
+    board: Board;
+    forcedGameOver: boolean;
+    gameOverReason?: string;
+    postMatches: MatchResult[][];
+  } {
+    const end = this.runner.applyMoveEnd(board, this.moveNumber);
+    let next = end.board;
+
+    if (end.detonated && end.detonated.length > 0) {
+      steps.push({
+        kind: 'detonate',
+        board: next,
+        positions: end.detonated,
+        scoreDelta: end.scoreDelta,
+      });
+    } else {
+      steps.push({ kind: 'move-end', board: next, ...(end.ticked ? { tick: end.ticked } : {}) });
+    }
+
+    if (end.scoreDelta !== 0) {
+      this.score += end.scoreDelta;
+      if (end.scoreDelta < 0) this.scoreBreakdown.mutationPenalty += -end.scoreDelta;
+      else this.scoreBreakdown.mutationBonus += end.scoreDelta;
+      this.scoreBreakdown.total =
+        this.scoreBreakdown.matchPoints +
+        this.scoreBreakdown.comboBonus +
+        this.scoreBreakdown.mutationBonus -
+        this.scoreBreakdown.mutationPenalty +
+        this.scoreBreakdown.movesBonus;
+    }
+
+    const postMatches: MatchResult[][] = [];
+    if (end.boardGapsCreated) {
+      next = fillGaps(next, this.rng);
+      steps.push({ kind: 'fill', board: next });
+      const post = processCascades(next, this.rng, {
+        onMatch: (b, ms) => this.runner.applyOnMatch(b, ms),
+        onAfterMatch: (b, ms) => this.runner.applyAfterMatch(b, ms, this.rng),
+        onStep: (step) => steps.push(step),
+      });
+      next = post.finalBoard;
+      if (post.allMatches.length > 0) postMatches.push(...post.allMatches);
+    }
+
+    const result: {
+      board: Board;
+      forcedGameOver: boolean;
+      gameOverReason?: string;
+      postMatches: MatchResult[][];
+    } = { board: next, forcedGameOver: end.gameOver, postMatches };
+    if (end.gameOverReason !== undefined) result.gameOverReason = end.gameOverReason;
+    return result;
   }
 
   /**
@@ -652,20 +766,18 @@ export class GameState {
     this.movesRemaining -= 1;
     this.moveNumber += 1;
 
-    let board = this.board;
-    let forcedGameOver = false;
-    for (const m of this.activeMutations) {
-      if (m.onMoveEnd) {
-        const res = m.onMoveEnd(board, this.moveNumber);
-        board = res.board;
-        if (res.gameOver) forcedGameOver = true;
-      }
-    }
+    // TimeBomb must advance even on blocked moves (§3.9) — same shared
+    // move-end phase as valid moves (steps recorded for the UI replay).
+    const steps: MoveStep[] = [];
+    const moveEnd = this.runMoveEnd(this.board, steps);
+    const board = moveEnd.board;
 
     this.board = board;
-    if (forcedGameOver) {
+    if (moveEnd.forcedGameOver) {
       this.isGameOver = true;
-      this.gameOverReason = 'bomb_detonated';
+      this.gameOverReason = isGameOverReason(moveEnd.gameOverReason)
+        ? moveEnd.gameOverReason
+        : 'bomb_detonated';
     } else if (this.movesRemaining <= 0) {
       this.isGameOver = true;
       this.gameOverReason = 'no_moves_remaining';
@@ -686,6 +798,7 @@ export class GameState {
       reason,
     });
 
+    steps.push({ kind: 'complete', board: this.board });
     return {
       valid: false,
       scoreGained: 0,
@@ -698,6 +811,7 @@ export class GameState {
       movesRemaining: this.movesRemaining,
       scoreBreakdown: this.scoreBreakdown,
       reason,
+      steps,
     };
   }
 

@@ -29,6 +29,20 @@ export class SeededRandom {
     return this.steps;
   }
 
+  /**
+   * Exact copy of the current state (Phase 6). The animation pipeline
+   * snapshots the engine's rng BEFORE makeMove so it can reconstruct the
+   * move's intermediate boards with the identical draw sequence — without
+   * this, replayed fillGaps() calls would diverge from the engine's own
+   * fills. Pure addition; does not alter the algorithm or call sequence.
+   */
+  clone(): SeededRandom {
+    const copy = new SeededRandom(0);
+    copy.state = this.state;
+    copy.steps = this.steps;
+    return copy;
+  }
+
   /** Float in [0, 1). Advances the state by exactly one step. */
   next(): number {
     this.state = (this.state + GOLDEN_RATIO) >>> 0;

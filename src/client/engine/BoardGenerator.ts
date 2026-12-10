@@ -21,12 +21,14 @@ import { SeededRandom } from './SeededRandom';
  */
 const MAX_GENERATE_ATTEMPTS = 10;
 
-/** Fresh tile with every mutation/animation flag at rest. */
+/** Fresh tile with every mutation/animation flag at rest.
+ *  `rng` is structural ({callCount}) so mutation hooks can pass their
+ *  RngLike (the session prng) without importing SeededRandom. */
 export function createTile(
   color: TileColor,
   row: number,
   col: number,
-  rng: SeededRandom
+  rng: { readonly callCount: number }
 ): TileState {
   return {
     color,
