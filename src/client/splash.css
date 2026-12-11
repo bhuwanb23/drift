@@ -1,8 +1,8 @@
 /* DRIFT — inline splash stylesheet (Phase 5 §5.1)
    Plain CSS on purpose: no Tailwind, no game bundle — this file loads on
    EVERY feed impression, so every kilobyte is a UX cost. Self-contained
-   dark gradient card: distinctive on any Reddit theme, no dependency on
-   the card behind it. */
+   dark card in the brand language: ambient glows + hairline grid, no
+   dependency on the card behind it. */
 
 html,
 body {
@@ -30,25 +30,34 @@ body {
   align-items: center;
   justify-content: center;
   gap: 12px;
-  padding: 20px 18px;
+  padding: 22px 18px;
   text-align: center;
-  color: #f2f3f5;
+  color: #f5f5f7;
   background:
-    radial-gradient(120% 90% at 50% 0%, #2a1533 0%, transparent 60%),
-    linear-gradient(165deg, #12121a 0%, #1a1226 55%, #241033 100%);
+    radial-gradient(120% 90% at 50% -10%, rgba(255, 69, 0, 0.22) 0%, transparent 55%),
+    radial-gradient(100% 70% at 100% 110%, rgba(46, 211, 183, 0.12) 0%, transparent 60%),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.02) 0 1px, transparent 1px 40px),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.02) 0 1px, transparent 1px 40px),
+    linear-gradient(165deg, #0c0c10 0%, #0a0a0e 60%, #08080b 100%);
   position: relative;
   overflow: hidden;
 }
 
-/* Wordmark — heavy + tight, with a slow ambient sweep (§5.1:
-   transform/opacity only, >6s period = "alive", not "distracting"). */
+/* Wordmark — heavy + tracked, gradient fill with a slow ambient sweep
+   (§5.1: transform/opacity only, >6s period = "alive", not
+   "distracting"). */
 .splash-wordmark {
   position: relative;
-  font-size: clamp(36px, 13vw, 46px);
+  font-family: 'Bahnschrift', 'Segoe UI', system-ui, sans-serif;
+  font-size: clamp(38px, 13vw, 48px);
   font-weight: 900;
-  letter-spacing: -0.05em;
+  letter-spacing: 0.12em;
   line-height: 1;
   overflow: hidden;
+  background: linear-gradient(180deg, #ffffff 25%, #b9b9c6 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 
 .splash-wordmark::after {
@@ -79,21 +88,25 @@ body {
 
 /* Day badge — the single most important element for Daily-Content judging */
 .splash-day {
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
   font-variant-numeric: tabular-nums;
-  padding: 4px 14px;
+  padding: 5px 15px;
   border-radius: 999px;
-  background: linear-gradient(135deg, #ff4500, #ff6a33);
+  background: linear-gradient(135deg, #ff4500, #ff8a3d);
   color: #fff;
-  box-shadow: 0 2px 10px rgba(255, 69, 0, 0.35);
+  box-shadow:
+    0 4px 18px rgba(255, 69, 0, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
 }
 
 .splash-subtitle {
   font-size: 14px;
-  font-weight: 700;
-  color: #b8bac0;
-  letter-spacing: -0.01em;
+  font-weight: 600;
+  color: #a0a0ac;
+  letter-spacing: 0.01em;
 }
 
 /* Mutation row — the "wait, the game changes?" hook */
@@ -101,26 +114,28 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: 8px;
   flex-wrap: wrap;
   max-width: 100%;
 }
 
 .splash-mutation-emoji {
-  font-size: 19px;
+  font-size: 18px;
   line-height: 1;
 }
 
 .splash-mutations-label {
-  font-size: 12.5px;
-  color: #9a9da6;
-  font-weight: 600;
+  font-size: 12px;
+  color: #8b8b96;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .splash-extinction {
   font-size: 12.5px;
   font-weight: 800;
-  color: #ffb27a;
+  color: #ff8a7a;
 }
 
 /* Streak chip — only rendered when logged in with streak > 0.
@@ -129,42 +144,55 @@ body {
   font-size: 13.5px;
   font-weight: 800;
   color: #ffc59c;
-  background: rgba(255, 106, 51, 0.14);
-  border: 1px solid rgba(255, 106, 51, 0.4);
+  background: rgba(255, 138, 61, 0.12);
+  border: 1px solid rgba(255, 138, 61, 0.35);
   padding: 4px 12px;
   border-radius: 999px;
   font-variant-numeric: tabular-nums;
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 .splash-streak.streak-chip-one {
   color: #cfd2da;
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.18);
 }
 
 .splash-streak.streak-chip-hot {
   background: linear-gradient(135deg, #ff7a1a, #ffc832);
   border-color: transparent;
   color: #1f1505;
+  box-shadow:
+    0 4px 16px rgba(255, 140, 50, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
 
 /* One unmissable CTA — full width, well over the 44px touch minimum */
 .splash-play {
   width: 100%;
   min-height: 54px;
-  margin-top: 2px;
+  margin-top: 4px;
   border: 0;
-  border-radius: 14px;
-  background: linear-gradient(135deg, #ff4500, #ff7a45);
+  border-radius: 16px;
+  background: linear-gradient(135deg, #ff4500, #ff8a3d);
   color: #fff;
   font-size: 17px;
   font-weight: 900;
-  letter-spacing: -0.01em;
-  box-shadow: 0 4px 16px rgba(255, 69, 0, 0.4);
-  transition: transform 120ms ease;
+  letter-spacing: 0.02em;
+  box-shadow:
+    0 6px 22px rgba(255, 69, 0, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.18);
+  transition:
+    transform 120ms ease,
+    filter 160ms ease;
+}
+
+.splash-play:hover {
+  filter: brightness(1.06);
 }
 
 .splash-play:active {
