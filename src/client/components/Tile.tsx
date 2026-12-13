@@ -155,6 +155,24 @@ const TileImpl = ({
         </span>
       ) : null}
       {isGhost ? <span className="tile-ghost-sheen" aria-hidden="true" /> : null}
+
+      {/* Match burst particles (ported from the reference UI) */}
+      {animState === 'match-explode' ? (
+        <span className="tile-particles" aria-hidden="true">
+          {Array.from({ length: 8 }, (_, i) => (
+            <span
+              key={i}
+              className="tile-particle"
+              style={
+                {
+                  '--a': `${i * 45 + ((row * 17 + col * 29) % 22)}deg`,
+                  '--dist': `${30 + ((i * 7 + row * 3 + col * 5) % 14)}px`,
+                } as CSSProperties
+              }
+            />
+          ))}
+        </span>
+      ) : null}
     </button>
   );
 };

@@ -10,12 +10,13 @@
  * in the click handler — no effect setState).
  */
 import { useEffect, useState } from 'react';
-import type { MutationId } from '@shared/types';
+import { TileColor, type MutationId } from '@shared/types';
 import type { MutationMeta } from '@shared/mutation-meta';
 import {
   MUTATION_TOOLTIPS,
   TOOLTIP_DIFFICULTY_COLORS,
 } from '../utils/mutationTooltips';
+import { MiniTile } from './MiniTile';
 import { StreakChip } from './Streak';
 
 export interface HeaderProps {
@@ -107,7 +108,15 @@ export const Header = ({
   return (
     <header className="header">
       <div className="header-brand">
-        <span className="wordmark">DRIFT</span>
+        <span className="header-logo">
+          <span className="logo-cluster" aria-hidden="true">
+            <MiniTile color={TileColor.RED} size={9} />
+            <MiniTile color={TileColor.BLUE} size={9} />
+            <MiniTile color={TileColor.YELLOW} size={9} />
+            <MiniTile color={TileColor.GREEN} size={9} />
+          </span>
+          <span className="wordmark">DRIFT</span>
+        </span>
         {dayNumber >= 1 ? (
           <span className="day-badge">
             DAY {dayNumber}

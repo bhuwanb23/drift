@@ -14,28 +14,18 @@
 import { context, showLoginPrompt } from '@devvit/web/client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MUTATION_META } from '@shared/mutation-meta';
-import type {
-  DayConfig,
-  GameResult,
-  InitResponse,
-  MutationId,
-  VoteResponse,
-} from '@shared/types';
+import type { GameResult, InitResponse, MutationId, VoteResponse } from '@shared/types';
 import { useDevvit } from '../hooks/useDevvit';
 import { getDna, toApiError } from '../utils/api';
-import { useGame } from '../hooks/useGame';
-import type { ScorePopup as ScorePopupData } from '../hooks/useGame';
 import type { MoveRecord } from '../engine/GameEngine';
 import { generateShareText } from '../utils/share';
-import { Grid } from './Grid';
-import { GameInfo } from './GameInfo';
 import { Header } from './Header';
-import { MutationOverlay } from './MutationOverlay';
+import { OverlaySheet, type Overlay } from './OverlaySheet';
 import { Results } from './Results';
-import { Leaderboard } from './Leaderboard';
 import { Tutorial } from './Tutorial';
 import { MutationIntro } from './MutationIntro';
-import { DNAStrand } from './DNAStrand';
+import { PlayScreen, SkeletonBoard } from '../screens/PlayScreen';
+import { LoadErrorScreen, LoadingScreen, LoginScreen } from '../screens/SystemScreens';
 
 type Phase =
   | 'BOOT'
@@ -50,8 +40,6 @@ type Phase =
   | 'RESULTS_READONLY'
   | 'VOTED';
 
-type Overlay = 'none' | 'leaderboard' | 'dna';
-
 /** Skeleton must show long enough to read as intentional, not a flash. */
 const MIN_LOADING_MS = 350;
 const LOGIN_TIMEOUT_MS = 20_000;
@@ -62,130 +50,8 @@ const ensureMinDisplay = (start: number): Promise<void> =>
     setTimeout(resolve, remaining > 0 ? remaining : 0);
   });
 
-// ── Small presentational pieces ───────────────────────────────────────
 
-const SkeletonBoard = () => (
-  <div className="board" aria-hidden="true">
-    {Array.from({ length: 25 }, (_, i) => (
-      <div key={i} className="skeleton-tile" style={{ animationDelay: `${(i % 5) * 60}ms` }} />
-    ))}
-  </div>
-);
 
-/** Floating "+120" score popup — 800ms, owned by useGame's snapshot.
- *  Negative amounts (bomb −100, §7.10) render red with a real minus. */
-const ScorePopup = ({ popup, size }: { popup: ScorePopupData; size: number }) => (
-  <span
-    className={`score-popup${popup.amount < 0 ? ' score-popup-negative' : ''}`}
-    style={{
-      left: `${((popup.position.col + 0.5) / size) * 100}%`,
-      top: `${((popup.position.row + 0.5) / size) * 100}%`,
-    }}
-    aria-hidden="true"
-  >
-    {popup.amount > 0 ? `+${popup.amount}` : popup.amount}
-  </span>
-);
-
-/**
- * The live game screen (Phase 6). MODULE-LEVEL — defining it inside App
- * would create a new component type every render and remount the engine.
- * useGame lives here: the whole pipeline, board, and info bar flow from
- * one snapshot.
- */
-const GameScreen = ({
-  dayConfig,
-  submitting,
-  submitFailed,
-  pendingResult,
-  onRetry,
-  onGameOver,
-}: {
-  dayConfig: DayConfig;
-  submitting: boolean;
-  submitFailed: boolean;
-  pendingResult: GameResult | null;
-  onRetry: () => void;
-  onGameOver: (result: GameResult, history: MoveRecord[]) => void;
-}) => {
-  const { snapshot, makeMove, peekTile } = useGame(dayConfig, onGameOver);
-
-  const boardBombCountdown = useMemo(() => {
-    let min: number | null = null;
-    for (const row of snapshot.board.tiles) {
-      for (const t of row) {
-        if (t?.isBomb && t.bombCountdown > 0)
-          min = min === null ? t.bombCountdown : Math.min(min, t.bombCountdown);
-      }
-    }
-    return min;
-  }, [snapshot.board]);
-
-  const locked = snapshot.gridDisabled || submitting || submitFailed;
-
-  return (
-    <>
-      <main className={`game-zone${snapshot.shaking ? ' is-shaking' : ''}`}>
-        <div className="board-frame">
-          <Grid
-            board={snapshot.board}
-            animMap={snapshot.animMap}
-            onSwapAttempt={makeMove}
-            disabled={locked}
-            activeMutationCount={dayConfig.activeMutations.length}
-            scanning={snapshot.scanning}
-            denied={snapshot.denied}
-            onPeek={peekTile}
-            peekingKeys={snapshot.peekingKeys}
-            fallMap={snapshot.fallMap}
-          />
-          <MutationOverlay
-            overlays={snapshot.overlayDefinitions}
-            detonating={snapshot.detonating}
-            gridSize={snapshot.board.size}
-          />
-          {snapshot.scorePopups.map((p) => (
-            <ScorePopup key={p.id} popup={p} size={snapshot.board.size} />
-          ))}
-        </div>
-
-        {submitting && !submitFailed ? (
-          <div className="board-overlay" role="status">
-            <div className="spinner" />
-            <span style={{ fontWeight: 700 }}>Submitting…</span>
-          </div>
-        ) : null}
-        {submitting && submitFailed ? (
-          <div className="board-overlay" role="alert">
-            <span style={{ color: 'var(--drift-danger)', fontSize: 13.5, textAlign: 'center' }}>
-              Score not sent — check your connection. Your{' '}
-              <strong className="num">{pendingResult?.score}</strong> is safe.
-            </span>
-            <button
-              type="button"
-              className="primary-btn"
-              style={{ minHeight: 46 }}
-              onClick={onRetry}
-            >
-              Retry submission
-            </button>
-          </div>
-        ) : null}
-      </main>
-
-      <footer className="app-footer">
-        <GameInfo
-          movesRemaining={snapshot.movesRemaining}
-          score={snapshot.score}
-          combo={snapshot.combo}
-          activeMutations={dayConfig.activeMutations}
-          boardBombCountdown={boardBombCountdown}
-          tally={snapshot.tally}
-        />
-      </footer>
-    </>
-  );
-};
 
 // ── App ───────────────────────────────────────────────────────────────
 
@@ -514,51 +380,15 @@ export const App = () => {
     />
   );
 
-  const overlaySheet =
-    overlay === 'none' ? null : (
-      <>
-        <div className="sheet-backdrop" onClick={() => setOverlay('none')} />
-        <div className="sheet" role="dialog" aria-modal="true">
-          {overlay === 'leaderboard' ? (
-            <>
-              <button
-                type="button"
-                className="sheet-handle"
-                aria-label="Close leaderboard"
-                onClick={() => setOverlay('none')}
-              >
-                ▾
-              </button>
-              <Leaderboard
-                dayNumber={dayNumber ?? 1}
-                username={context.username ?? ''}
-                hasPlayed={init?.playerState.hasPlayedToday ?? false}
-                variant="full"
-              />
-              <button
-                type="button"
-                className="ghost-btn"
-                style={{ marginTop: 10 }}
-                onClick={() => setOverlay('none')}
-              >
-                Close
-              </button>
-            </>
-          ) : (
-            <>
-              <h2 style={{ margin: '0 0 6px', fontSize: 18 }}>🧬 DNA Strand</h2>
-              <p className="dim" style={{ margin: '0 0 8px', fontSize: 13 }}>
-                Day 1 → today — how the rules evolved.
-              </p>
-              <DNAStrand />
-              <button type="button" className="ghost-btn" onClick={() => setOverlay('none')}>
-                Close
-              </button>
-            </>
-          )}
-        </div>
-      </>
-    );
+  const overlaySheet = (
+    <OverlaySheet
+      overlay={overlay}
+      dayNumber={dayNumber ?? 1}
+      username={context.username ?? ''}
+      hasPlayed={init?.playerState.hasPlayedToday ?? false}
+      onClose={() => setOverlay('none')}
+    />
+  );
 
   // ── Phase renders ───────────────────────────────────────────────────
 
@@ -566,59 +396,16 @@ export const App = () => {
 
   if (phase === 'NOT_LOGGED_IN') {
     return (
-      <div className="app-shell">
-        <header className="app-header">
-          <span className="wordmark" style={{ fontSize: 20 }}>
-            DRIFT
-          </span>
-        </header>
-        <main className="game-zone">
-          <div className="center-card">
-            <div className="wordmark wordmark-md">DRIFT</div>
-            <p style={{ margin: 0, fontWeight: 700 }}>A daily puzzle that the community rewrites.</p>
-            <p className="dim" style={{ margin: 0, fontSize: 14 }}>
-              Log in to play today's board, keep your streak, and vote on tomorrow's mutation.
-            </p>
-            {loginWaiting ? (
-              <p className="dim" style={{ margin: 0, fontSize: 14 }}>
-                Waiting for login…
-              </p>
-            ) : null}
-            {loginFailed ? (
-              <p style={{ margin: 0, fontSize: 14, color: 'var(--drift-danger)' }}>
-                Login didn't complete — try again, or reload the post.
-              </p>
-            ) : null}
-            <button type="button" className="primary-btn" onClick={onLoginTap}>
-              {loginWaiting ? 'Waiting…' : 'Log in with Reddit'}
-            </button>
-            {loginFailed ? (
-              <button type="button" className="ghost-btn" onClick={onLoginTap}>
-                Retry
-              </button>
-            ) : null}
-          </div>
-        </main>
-      </div>
+      <LoginScreen
+        loginWaiting={loginWaiting}
+        loginFailed={loginFailed}
+        onLoginTap={onLoginTap}
+      />
     );
   }
 
   if (phase === 'LOADING') {
-    return (
-      <div className="app-shell">
-        {header}
-        <main className="game-zone" aria-busy="true">
-          <SkeletonBoard />
-        </main>
-        <footer className="app-footer">
-          <div className="moves-dots" aria-hidden="true">
-            {Array.from({ length: 15 }, (_, i) => (
-              <span key={i} className="move-dot" />
-            ))}
-          </div>
-        </footer>
-      </div>
-    );
+    return <LoadingScreen header={header} />;
   }
 
   if (phase === 'ERROR_INIT' || phase === 'NOT_READY') {
@@ -632,25 +419,12 @@ export const App = () => {
           ? 'Something went wrong — reloading may fix it.'
           : (err?.message ?? 'Something went wrong.');
     return (
-      <div className="app-shell">
-        {header}
-        <main className="game-zone">
-          <div className="center-card">
-            <div style={{ fontSize: 32 }} aria-hidden="true">
-              {isNotReady ? '⏳' : '📡'}
-            </div>
-            <p style={{ margin: 0, fontWeight: 800 }}>
-              {isNotReady ? 'Puzzle not ready' : "Couldn't load today's puzzle"}
-            </p>
-            <p className="dim" style={{ margin: 0, fontSize: 14 }}>
-              {message}
-            </p>
-            <button type="button" className="primary-btn" onClick={() => void boot()}>
-              Try again
-            </button>
-          </div>
-        </main>
-      </div>
+      <LoadErrorScreen
+        header={header}
+        isNotReady={isNotReady}
+        message={message}
+        onRetry={() => void boot()}
+      />
     );
   }
 
@@ -680,7 +454,7 @@ export const App = () => {
   // alive beneath the Results overlay for fresh sessions (§8.1: board
   // dimmed + blurred under the ceremony).
   const gameScreen = init ? (
-    <GameScreen
+    <PlayScreen
       dayConfig={init.dayConfig}
       submitting={phase === 'SUBMITTING'}
       submitFailed={submitFailed}
